@@ -29,6 +29,7 @@ cargo install espflash --locked
 验证：`rustup toolchain list` 出现 `esp`；`rustup target list | findstr xtensa` 能看到 `xtensa-esp32s3-none-elf`。
 
 > 网络慢用国内镜像，写入 `%USERPROFILE%\.cargo\config.toml`：
+>
 > ```toml
 > [source.crates-io]
 > replace-with = "rsproxy-sparse"
@@ -63,14 +64,15 @@ cargo run --release     # 编译 → espflash 烧录 → 自动串口监视
 
 ## 4. 两条路线怎么选
 
-| | esp-hal（no_std，本指南默认） | esp-idf-svc（std） |
-| --- | --- | --- |
-| 产物 | 裸机二进制，启动快、体积小 | 链接 ESP-IDF，体积大 |
-| 显示驱动 | 自己写（参数已有） | 可复用官方 C 组件 |
-| LVGL | `lvgl` crate + 自己实现 flush | `lvgl` crate + `esp_lcd` |
-| Rust 体验 | 纯 Rust；no_std 要处理分配器 | 有 std，更好上手 |
-| 构建依赖 | 只要 espup | 还要装 ESP-IDF |
-| 建议 | 想认真用 Rust 选它 | 只想尽快跑 LVGL 选它 |
+
+|           | esp-hal（no_std，本指南默认） | esp-idf-svc（std）       |
+| ----------- | ------------------------------- | -------------------------- |
+| 产物      | 裸机二进制，启动快、体积小    | 链接 ESP-IDF，体积大     |
+| 显示驱动  | 自己写（参数已有）            | 可复用官方 C 组件        |
+| LVGL      | `lvgl` crate + 自己实现 flush | `lvgl` crate + `esp_lcd` |
+| Rust 体验 | 纯 Rust；no_std 要处理分配器  | 有 std，更好上手         |
+| 构建依赖  | 只要 espup                    | 还要装 ESP-IDF           |
+| 建议      | 想认真用 Rust 选它            | 只想尽快跑 LVGL 选它     |
 
 > 现实建议：先用 esp-hal 把屏幕点亮（验证硬件 + 熟悉 Rust），LVGL 需求复杂了再考虑切 esp-idf-svc。
 
@@ -78,28 +80,29 @@ cargo run --release     # 编译 → espflash 烧录 → 自动串口监视
 
 - 官方 C 驱动：`demo/…/ESP-IDF/03_lvgl_example/components/esp_lcd_jd9853/esp_lcd_jd9853.c`（初始化表）、`esp_lcd_touch_axs5106/esp_lcd_touch_axs5106.c`（读点）、`esp_bsp/`（引脚与 SPI/I2C）。
 - 最简 Arduino 例子：`demo/…/Arduino/examples/01_gfx_helloworld/`。
-- esp-hal 文档：<https://docs.rs/esp-hal>（1.2.3）；示例：<https://github.com/esp-rs/esp-hal/tree/main/examples>。
+- esp-hal 文档：[https://docs.rs/esp-hal](https://docs.rs/esp-hal)（1.2.3）；示例：[https://github.com/esp-rs/esp-hal/tree/main/examples](https://github.com/esp-rs/esp-hal/tree/main/examples)。
 - 外设寄存器：`docs/esp32-s3_technical_reference_manual_cn.pdf`。
 
 ## 6. 常见坑
 
-| 现象 | 原因 / 处理 |
-| --- | --- |
-| 找不到 `xtensa-esp32s3-none-elf` 目标 | 没装 espup，或没用 `esp` 工具链（检查 `rust-toolchain.toml`） |
+
+| 现象                                        | 原因 / 处理                                                                                       |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 找不到 `xtensa-esp32s3-none-elf` 目标       | 没装 espup，或没用 `esp` 工具链（检查 `rust-toolchain.toml`）                                     |
 | `curl: (35) ... CRYPT_E_REVOCATION_OFFLINE` | 本机 schannel 吊销检查失败，curl 加 `--ssl-no-revoke`；cargo 可设 `CARGO_HTTP_CHECK_REVOKE=false` |
-| `no such command: espflash` | `cargo install espflash --locked` |
-| 屏幕全白/全黑 | 确认 `0x11` 后等够 120ms、RST 时序 10ms、背光 PWM 已开 |
-| 偏色/反色 | 试 `INVON(0x21)` / `INVOFF(0x20)`，再对调 RGB565 高低字节 |
-| 触摸坐标错位 | 原始范围 172×320，rotation=0 不 swap，别套 320×172 窗口 |
-| 烧录失败 | 按住 BOOT 再点 RESET 进下载模式；换 USB 口或数据线 |
+| `no such command: espflash`                 | `cargo install espflash --locked`                                                                 |
+| 屏幕全白/全黑                               | 确认 `0x11` 后等够 120ms、RST 时序 10ms、背光 PWM 已开                                            |
+| 偏色/反色                                   | 试 `INVON(0x21)` / `INVOFF(0x20)`，再对调 RGB565 高低字节                                         |
+| 触摸坐标错位                                | 原始范围 172×320，rotation=0 不 swap，别套 320×172 窗口                                         |
+| 烧录失败                                    | 按住 BOOT 再点 RESET 进下载模式；换 USB 口或数据线                                                |
 
 ## 7. 里程碑清单
 
-- [ ] 工具链装好，模板工程 `cargo run --release` 能看到串口输出
-- [ ] I2C 读到触摸坐标
-- [ ] SPI 点亮屏幕，整屏纯色
-- [ ] 完整初始化表 + 画线/画矩形
-- [ ] 背光 PWM 可调
-- [ ] LVGL 或 embedded-graphics 跑起来
-- [ ] SD 卡挂载、读图显示
-- [ ] Wi-Fi 连网 + 界面数据刷新
+- [ ]  工具链装好，模板工程 `cargo run --release` 能看到串口输出
+- [ ]  I2C 读到触摸坐标
+- [ ]  SPI 点亮屏幕，整屏纯色
+- [ ]  完整初始化表 + 画线/画矩形
+- [ ]  背光 PWM 可调
+- [ ]  LVGL 或 embedded-graphics 跑起来
+- [ ]  SD 卡挂载、读图显示
+- [ ]  Wi-Fi 连网 + 界面数据刷新
