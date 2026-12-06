@@ -1,0 +1,13 @@
+# Rust
+target/
+**/target/
+*.pdb
+
+# VSCode
+.vscode/
+.code-workspace
+
+# 临时文件
+*.log
+.DS_Store
+Thumbs.db
