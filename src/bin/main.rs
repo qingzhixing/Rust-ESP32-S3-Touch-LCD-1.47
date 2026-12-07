@@ -11,6 +11,7 @@ use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::main;
 use esp_hal::time::{Duration, Instant};
+use esp32_s3_touch_lcd::backlight::Backlight;
 use log::info;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
@@ -51,16 +52,18 @@ fn main() -> ! {
     let _gpio37 = peripherals.GPIO37;
 
     // 点亮 LCD_BL (GPIO46)
-    let mut lcd_bl = esp_hal::gpio::Output::new(
+    let lcd_bl_pin = esp_hal::gpio::Output::new(
         peripherals.GPIO46,
         esp_hal::gpio::Level::Low,
         esp_hal::gpio::OutputConfig::default(),
     );
-    lcd_bl.set_high();
-    info!("LCD_BL set high");
+    let mut backlight = Backlight::new(lcd_bl_pin);
+    backlight.on();
+    info!("Backlight on.");
 
     loop {
         info!("Hello world!");
+        backlight.toggle();
         let delay_start = Instant::now();
         while delay_start.elapsed() < Duration::from_millis(500) {}
     }
