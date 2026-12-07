@@ -1,6 +1,11 @@
 {
 	"folders": [
 		{
+			"name": "esp32-s3-touch-lcd",
+			"path": "rust/esp32-s3-touch-lcd"
+		},
+		{
+			"name": "Rust-ESP32-S3-Touch-LCD-1.47",
 			"path": "."
 		}
 	],
