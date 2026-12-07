@@ -1,4 +1,6 @@
-use esp_hal::gpio::Output;
+use esp_hal::gpio::{Level, Output};
+
+const BACKLIGHT_ACTIVE_HIGH: bool = true;
 
 pub struct Backlight {
     pin: Output<'static>,
@@ -9,30 +11,27 @@ impl Backlight {
         Self { pin }
     }
     pub fn on(&mut self) {
-        self.pin.set_high();
+        self.set(true);
     }
 
     pub fn off(&mut self) {
-        self.pin.set_low();
+        self.set(false);
     }
 
-    pub fn is_on(&self) -> bool {
-        self.pin.is_set_high()
+    pub fn is_enabled(&self) -> bool {
+        self.pin.is_set_high() == BACKLIGHT_ACTIVE_HIGH
     }
 
     pub fn toggle(&mut self) {
-        if self.is_on() {
-            self.off();
-        } else {
-            self.on();
-        }
+        self.pin.toggle();
     }
 
     pub fn set(&mut self, on: bool) {
-        if on {
-            self.on();
+        let level = if on == BACKLIGHT_ACTIVE_HIGH {
+            Level::High
         } else {
-            self.off();
-        }
+            Level::Low
+        };
+        self.pin.set_level(level);
     }
 }
