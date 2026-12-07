@@ -6,8 +6,12 @@ runner = "espflash flash --monitor --chip esp32s3 --flash-size 16mb"
 
 [build]
 rustflags = [
-  "-C", "link-arg=-nostartfiles",
-  "-Z", "stack-protector=all",
+  "-C",
+  "link-arg=-nostartfiles",
+  "-Z",
+  "stack-protector=all",
+  "-C",
+  "link-arg=-Wl,--no-warn-rwx-segments",
 ]
 
 target = "xtensa-esp32s3-none-elf"
