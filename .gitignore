@@ -1,13 +1,19 @@
 # Rust
 target/
 **/target/
+debug/
+**/*.rs.bk
 *.pdb
 
-# VSCode
+# VSCode / editor
 .vscode/
 .code-workspace
+.zed/
+.helix/
+.nvim.lua
 
 # 临时文件
 *.log
 .DS_Store
+**/.DS_Store
 Thumbs.db
