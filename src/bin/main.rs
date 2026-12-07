@@ -9,9 +9,12 @@
 
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
+use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::main;
-use esp_hal::time::{Duration, Instant};
+use esp_hal::spi::master::Spi;
+use esp_hal::time::{Duration, Instant, Rate};
 use esp32_s3_touch_lcd::backlight::Backlight;
+use esp32_s3_touch_lcd::display::Jd9853;
 use log::info;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
@@ -52,21 +55,25 @@ fn main() -> ! {
     let _gpio37 = peripherals.GPIO37;
 
     // 点亮 LCD_BL (GPIO46)
-    let lcd_bl_pin = esp_hal::gpio::Output::new(
-        peripherals.GPIO46,
-        esp_hal::gpio::Level::Low,
-        esp_hal::gpio::OutputConfig::default(),
-    );
+    let lcd_bl_pin = Output::new(peripherals.GPIO46, Level::Low, OutputConfig::default());
     let mut backlight = Backlight::new(lcd_bl_pin);
     backlight.on();
     info!("Backlight on.");
 
-    loop {
-        info!("Hello world!");
-        backlight.toggle();
-        let delay_start = Instant::now();
-        while delay_start.elapsed() < Duration::from_millis(500) {}
-    }
+    let spi_cfg = esp_hal::spi::master::Config::default().with_frequency(Rate::from_mhz(80));
+    let spi = Spi::new(peripherals.SPI2, spi_cfg)
+        .expect("SPI2 config")
+        .with_sck(peripherals.GPIO38)
+        .with_mosi(peripherals.GPIO39);
+
+    let cs = Output::new(peripherals.GPIO21, Level::High, OutputConfig::default());
+    let dc = Output::new(peripherals.GPIO45, Level::Low, OutputConfig::default());
+    let rst = Output::new(peripherals.GPIO40, Level::High, OutputConfig::default());
+
+    let _lcd = Jd9853::new(spi, cs, dc, rst);
+    info!("JD9853 bus ready");
+
+    loop {}
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.2.2/examples
 }
