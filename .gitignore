@@ -6,8 +6,11 @@ debug/
 *.pdb
 
 # VSCode / editor
-.vscode/
-.code-workspace
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/tasks.json
+
 .zed/
 .helix/
 .nvim.lua
