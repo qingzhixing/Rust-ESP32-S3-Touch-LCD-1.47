@@ -50,6 +50,15 @@ fn main() -> ! {
     let _gpio36 = peripherals.GPIO36;
     let _gpio37 = peripherals.GPIO37;
 
+    // 点亮 LCD_BL (GPIO46)
+    let mut lcd_bl = esp_hal::gpio::Output::new(
+        peripherals.GPIO46,
+        esp_hal::gpio::Level::Low,
+        esp_hal::gpio::OutputConfig::default(),
+    );
+    lcd_bl.set_high();
+    info!("LCD_BL set high");
+
     loop {
         info!("Hello world!");
         let delay_start = Instant::now();
