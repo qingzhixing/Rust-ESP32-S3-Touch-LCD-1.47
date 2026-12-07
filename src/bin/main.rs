@@ -12,7 +12,7 @@ use esp_hal::clock::CpuClock;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::main;
 use esp_hal::spi::master::Spi;
-use esp_hal::time::{Duration, Instant, Rate};
+use esp_hal::time::Rate;
 use esp32_s3_touch_lcd::backlight::Backlight;
 use esp32_s3_touch_lcd::display::Jd9853;
 use log::info;
@@ -73,7 +73,9 @@ fn main() -> ! {
     let _lcd = Jd9853::new(spi, cs, dc, rst);
     info!("JD9853 bus ready");
 
-    loop {}
+    loop {
+        core::hint::spin_loop();
+    }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.2.2/examples
 }
