@@ -18,24 +18,31 @@ use crate::display::Rgb565;
 
 /// 面板逻辑宽度（像素）。
 ///
-/// 只有 172 列可见，而控制器 GRAM 有 240 列，差值见 [`X_OFFSET`]。
-pub const WIDTH: u16 = 172;
+/// 横屏：320 是面板长边，落在 GRAM 的 320 个 page 上（PASET 轴）。
+pub const WIDTH: u16 = 320;
 
-/// 面板逻辑高度（像素），与控制器 GRAM 的 320 页一致。
-pub const HEIGHT: u16 = 320;
+/// 面板逻辑高度（像素）。
+///
+/// 横屏：172 是面板短边，落在 GRAM 的 240 个 column 里，差值见 [`Y_OFFSET`]。
+pub const HEIGHT: u16 = 172;
 
-/// 面板在 240 列 GRAM 中的起始列。
+/// 面板在 GRAM 240 个 column 中的起始地址（横屏下作用在 y 轴上）。
 ///
 /// 实测（2026-12-08，真板）：面板内部**不**做这段映射，绘图时必须自己加；
-/// 用 0 会让整个画面错位。调用方一律使用逻辑坐标 `0..WIDTH`，换算由
-/// 私有的 `set_window` 负责。
-pub const X_OFFSET: u16 = 34;
+/// 用 0 会让整个画面错位。`240 - 172 = 68` 两侧对称，所以翻方向后这个数不变。
+/// 调用方一律使用逻辑坐标 `0..HEIGHT`，换算由私有的 `set_window` 负责。
+pub const Y_OFFSET: u16 = 34;
 
-/// MADCTL 的 BGR 位（B3）：`1` = BGR 滤色片面板。
+/// 横屏用的 MADCTL 值。
 ///
-/// 本板实测必须置 1，否则红蓝互换。它同时是旋转取值的基址：
-/// 0° = `0x08`、90° = `0x68`、180° = `0xC8`、270° = `0xA8`。
-const MADCTL_BGR: u8 = 0x08;
+/// 实测路径（2026-12-08）：`0x88`（MX=0、MY=1、MV=0）是竖屏正立；
+/// 加 MV 换成横屏后 `0xE8` 是 180° 倒着的（红条跑到下面），
+/// 再把 MX、MY 一起去掉才正过来，也就是本值。
+///
+/// - BGR(B3) 必须置 1，否则红蓝互换；
+/// - MV(B5) 交换 column/page 两轴，是把 320 变成长边的唯一办法；
+/// - MX(B6)/MY(B7) 决定镜像；两者一起翻转 == 转 180°。
+pub const MADCTL_LANDSCAPE: u8 = 0x08 | 0x20 | 0x80;
 
 /// JD9853 屏驱动，持有 SPI 总线与三条控制线。
 ///
@@ -123,7 +130,7 @@ impl<'d> Jd9853<'d> {
         // 手册：SLPOUT 后 120ms 才能 DISP ON
         delay.delay_millis(120);
         //  Memory Access Control
-        self.write_cmd_data(0x36, &[MADCTL_BGR])?;
+        self.write_cmd_data(0x36, &[MADCTL_LANDSCAPE])?;
         // COLMOD (Interface Pixel Format)：RGB565(16bpp)
         self.write_cmd_data(0x3A, &[0x55])?;
         // Display On
@@ -132,7 +139,7 @@ impl<'d> Jd9853<'d> {
         Ok(())
     }
 
-    /// 设置绘制窗口，参数是逻辑坐标，内部按 `X_OFFSET` 换算成 GRAM 列地址。
+    /// 设置绘制窗口，参数是逻辑坐标，内部按 [`Y_OFFSET`] 换算成 GRAM 地址。
     ///
     /// 端点都是**闭区间**（`x1`、`y1` 指向的像素会被写入）。
     ///
@@ -148,8 +155,8 @@ impl<'d> Jd9853<'d> {
         debug_assert!(x0 <= x1 && x1 < WIDTH, "window x out of range");
         debug_assert!(y0 <= y1 && y1 < HEIGHT, "window y out of range");
 
-        let x0 = x0 + X_OFFSET;
-        let x1 = x1 + X_OFFSET;
+        let y0 = y0 + Y_OFFSET;
+        let y1 = y1 + Y_OFFSET;
 
         let [start_col_hi, start_col_lo] = x0.to_be_bytes();
         let [end_col_hi, end_col_lo] = x1.to_be_bytes();
@@ -168,10 +175,10 @@ impl<'d> Jd9853<'d> {
     /// RAMWR(`0x2C`)，然后把 `h` 行像素连续灌进去。其它方法（[`Self::fill`]、
     /// [`Self::fill_rows`]、[`Self::draw_rect`]）都是它的组合。
     ///
-    /// 坐标是逻辑坐标（左上角为原点），`X_OFFSET` 由 `set_window` 内部补上；
+    /// 坐标是逻辑坐标（左上角为原点），[`Y_OFFSET`] 由 `set_window` 内部补上；
     /// `w` 或 `h` 为 0 时直接成功返回，什么都不写。
     ///
-    /// 内存：固定用 344 B（一整行宽）的栈缓冲，再按 `w` 切片复用；不分配堆，
+    /// 内存：固定用 `WIDTH * 2` = 640 B（一整行宽）的栈缓冲，再按 `w` 切片复用；不分配堆，
     /// 所以宽度不同也不会改变栈占用。
     ///
     /// # Arguments
