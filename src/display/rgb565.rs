@@ -29,9 +29,9 @@ impl Rgb565 {
     }
 }
 
-/// 黑色 `0x0000`。
+/// 黑色 `0x0000`
 pub const BLACK: Rgb565 = Rgb565::new(0x0000);
-/// 白色 `0xFFFF`，三个通道全开；也是验屏时最不会骗人的颜色。
+/// 白色 `0xFFFF`
 pub const WHITE: Rgb565 = Rgb565::new(0xFFFF);
 /// 纯红 `0xF800`（R=31, G=0, B=0）。
 pub const RED: Rgb565 = Rgb565::new(0xF800);

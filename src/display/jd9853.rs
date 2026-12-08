@@ -268,4 +268,17 @@ impl<'d> Jd9853<'d> {
         self.fill_rect(x, y, 1, h, color)?; // 左
         self.fill_rect(x + w - 1, y, 1, h, color) // 右
     }
+
+    /// 写 MADCTL（`0x36`），切换扫描方向或滤色片顺序。
+    ///
+    /// 本板是 BGR 滤色片面板，所以任何旋转值都要带 `0x08` 基址，
+    /// 只发 `value` 本身会红蓝互换。改完方向后 `WIDTH`/`HEIGHT`、
+    /// 列偏移 34 的轴向和触摸坐标映射都要一起改。
+    ///
+    /// # Errors
+    ///
+    /// SPI 传输失败时返回 [`spi::Error`]。
+    pub fn set_madctl(&mut self, value: u8) -> Result<(), spi::Error> {
+        self.write_cmd_data(0x36, &[value])
+    }
 }
