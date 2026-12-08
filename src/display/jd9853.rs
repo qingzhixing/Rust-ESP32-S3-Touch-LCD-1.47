@@ -61,11 +61,16 @@ impl<'d> Jd9853<'d> {
 
         let delay = Delay::new();
 
-        self.write_cmd(0x11)?; // Sleep Out
-        delay.delay_millis(120); // 手册：SLPOUT 后 120ms 才能 DISP ON
-
-        self.write_cmd_data(0x3A, &[0x55])?; // COLMOD：RGB565（16bpp）
-        self.write_cmd(0x29)?; // Display On
+        // Sleep Out
+        self.write_cmd(0x11)?;
+        // 手册：SLPOUT 后 120ms 才能 DISP ON
+        delay.delay_millis(120);
+        //  Memory Access Control
+        self.write_cmd_data(0x36, &[0x00])?;
+        // COLMOD (Interface Pixel Format)：RGB565(16bpp)
+        self.write_cmd_data(0x3A, &[0x55])?;
+        // Display On
+        self.write_cmd(0x29)?;
         Ok(())
     }
 }
