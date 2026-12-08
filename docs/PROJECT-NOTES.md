@@ -133,8 +133,8 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 
 ### JD9853
 
-- 命令/数据靠 DC 区分；窗口命令 `0x2A`（列）、`0x2B`（行），`0x2C` 写像素；RGB565，高字节先发。
-- 控制器 GRAM 240×320，面板只露 172 列 → 初始化里 `0x2A = 00 22 00 CD`（Start_X=34, End_X=205）；`0x2B = 00 00 01 3F`。
+- 命令/数据靠 DC 区分；窗口命令 `0x2A` CASET（Column Address Set，列范围）、`0x2B` PASET（Page Address Set，页 = 行范围），`0x2C` 写像素；RGB565，高字节先发。
+- 控制器 GRAM 240×320，面板只露 172 列 → 初始化里 `0x2A = 00 22 00 CD`（Start_X=34, End_X=205）；`0x2B = 00 00 01 3F`（CASET 与 PASET 的合法轴分别是 0..239 / 0..319；34 只是面板接线偏移，不进地址）。
 - 完整初始化序列在 `docs/HARDWARE-NOTES.md` §3（含延时），源自官方 C 驱动 `esp_lcd_jd9853.c`。
 - 关键时序：复位后 `SLPOUT(0x11)` 等 **120ms**；`0x3A` 出现两次（先 `0x55`，最后 `0x05`），照抄别"优化"。
 - 数据量：172×320×2 = **110,080 字节/帧**；80MHz 理论 ~11ms/帧。

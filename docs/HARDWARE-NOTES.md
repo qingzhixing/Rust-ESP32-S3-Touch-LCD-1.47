@@ -34,7 +34,9 @@ SD（SDMMC 4-bit）：CLK=16，CMD=15，D0=17，D1=18，D2=13，D3=14。
 5. `esp_lcd_panel_invert_color(true)` → 发 `0x21`（INVON）。
 6. `mirror(false, false)` → 不改 MADCTL；`disp_on_off(true)` → `0x29`（DISPON）。
 
-> 初始化表里 `0x2A` 已把列窗口设为 **34..205**（172 像素），`0x2B` 为 **0..319**，所以 C 代码里 `set_gap` 是注释掉的——Rust 里按整屏 172×320 处理即可。
+> 初始化表里 `0x2A`（CASET，列地址）已设为 **34..205**（172 像素），`0x2B`（PASET，页地址/行）为 **0..319**，所以 C 代码里 `set_gap` 是注释掉的——Rust 里按整屏 172×320 处理即可。
+>
+> 命名对照：手册把水平方向叫 **column**（CASET，轴 0..239），垂直方向叫 **page**（PASET，轴 0..319）；这里的 page 就是“行/line”，与内存分页无关。`0x2C` 被接受时列/页指针会复位到窗口起点，所以一帧只发一次 `0x2C`。
 
 可直接抄的表：
 
@@ -67,8 +69,8 @@ SD（SDMMC 4-bit）：CLK=16，CMD=15，D0=17，D1=18，D2=13，D3=14。
 | 0xDE | 00                                                                      | 0         |
 | 0x35 | 00（TEON）                                                              | 0         |
 | 0x3A | 05（RGB565）                                                            | 0         |
-| 0x2A | 00 22 00 CD（X: 34..205）                                               | 0         |
-| 0x2B | 00 00 01 3F（Y: 0..319）                                                | 0         |
+| 0x2A | 00 22 00 CD（CASET 列 34..205）                                               | 0         |
+| 0x2B | 00 00 01 3F（PASET 页 0..319）                                                | 0         |
 | 0xDE | 02                                                                      | 0         |
 | 0xE5 | 00 02 00                                                                | 0         |
 | 0xDE | 00                                                                      | 0         |
@@ -91,7 +93,7 @@ pub const JD9853_INIT: &[InitCmd] = &[
 ```rust
 fn send_cmd(&mut self, cmd: u8);                                  // DC=0
 fn send_data(&mut self, data: &[u8]);                             // DC=1
-fn set_window(&mut self, x0: u16, y0: u16, x1: u16, y1: u16);     // 0x2A / 0x2B
+fn set_window(&mut self, x0: u16, y0: u16, x1: u16, y1: u16);     // 0x2A CASET / 0x2B PASET
 fn write_pixels(&mut self, buf: &[u16]);                          // 0x2C + DC=1 批量
 ```
 
