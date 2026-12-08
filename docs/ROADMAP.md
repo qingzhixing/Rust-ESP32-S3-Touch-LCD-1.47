@@ -9,18 +9,19 @@
 
 ## 0. 进度快照
 
-| 里程碑 | 内容 | 状态 |
-| --- | --- | --- |
-| M0 | 工具链、Hello world、flash/monitor | 已完成 |
-| M1 | JD9853 复位与初始化（T2） | 已完成，真板点亮（随机噪点） |
-| M2 | 显示基础：set_window + fill（T3） | **下一步** |
-| M3 | 绘图原语：矩形、分块填充、颜色 | 未开始 |
-| M4 | 文字渲染：字模、draw_char/draw_str | 未开始 |
-| M5 | 触摸：I2C + AXS5106L 读点 | 未开始 |
-| M6 | 交互整合：旋转、按钮、坐标映射 | 未开始 |
-| M7 | 图形库 / LVGL 选型与接入 | 未开始 |
-| M8 | SD 卡与图片显示 | 未开始 |
-| M9 | 性能与收尾：DMA、双缓冲、发布 | 未开始 |
+
+| 里程碑 | 内容                               | 状态                         |
+| -------- | ------------------------------------ | ------------------------------ |
+| M0     | 工具链、Hello world、flash/monitor | 已完成                       |
+| M1     | JD9853 复位与初始化（T2）          | 已完成，真板点亮（随机噪点） |
+| M2     | 显示基础：set_window + fill（T3）  | 已完成，整屏四色上板         |
+| M3     | 绘图原语：矩形、分块填充、颜色     | **下一步**                   |
+| M4     | 文字渲染：字模、draw_char/draw_str | 未开始                       |
+| M5     | 触摸：I2C + AXS5106L 读点          | 未开始                       |
+| M6     | 交互整合：旋转、按钮、坐标映射     | 未开始                       |
+| M7     | 图形库 / LVGL 选型与接入           | 未开始                       |
+| M8     | SD 卡与图片显示                    | 未开始                       |
+| M9     | 性能与收尾：DMA、双缓冲、发布      | 未开始                       |
 
 ## 每个里程碑都走同一套流程
 
@@ -31,13 +32,13 @@
    - `cargo fmt --all -- --check`
    - `cargo clippy --all-features --workspace -- -D warnings`
    - `cargo build`
-   注意别把命令接管道给 `tail`，退出码会被吃掉，看起来“绿”其实失败。
+     注意别把命令接管道给 `tail`，退出码会被吃掉，看起来“绿”其实失败。
 5. **补一条学习日志**：做完什么 / 学到什么 / 卡在哪。
 6. **提交**：一个里程碑一个提交，先本地 commit，推送按自己节奏。
 
 ---
 
-## M2 · 显示基础（当前任务，预计 1–2 小时）
+## M2 · 显示基础（已完成）
 
 **目标**：把 172×320 整屏刷成指定颜色。
 
@@ -64,7 +65,7 @@ pub fn fill(&mut self, color: u16) -> Result<(), spi::Error>
 
 - 高字节先发：用 `to_be_bytes()`，别手写 `as u8` 取低字节。
 - 行循环里重发 `0x2C` 会让指针复位到窗口起点，画面变重复。
-- 列偏移到底是 0 还是 34 必须实测（见决策表）。
+- 列偏移实测为 **34**（2026-12-08 真板）：面板内部**不**做映射，`set_window` 里对 x 加 34；用 0 会整体错位。
 - `write_data` 用上之后，删掉 [jd9853.rs](../src/display/jd9853.rs#L35) 的 `#[expect(dead_code)]`，否则报 `unfulfilled_lint_expectation`。
 
 ---
@@ -117,11 +118,13 @@ pub fn fill(&mut self, color: u16) -> Result<(), spi::Error>
 
 **目标**：屏幕 + 触摸联动，做一个能按的按钮。
 
-**交付**：旋转支持（`0x36` MADCTL：0° `0x00`、90° `0x60`、180° `0xC0`、270° `0xA0`）+ 按钮命中测试 + 按下反色反馈。
+**交付**：旋转支持（`0x36` MADCTL，**以 BGR 基址 `0x08` 为底**：0° `0x08`、90° `0x68`、180° `0xC8`、270° `0xA8`）+ 按钮命中测试 + 按下反色反馈。
 
 **验收**：两个按钮，点哪个串口打印哪个。
 
 **坑**：改旋转后，列偏移 34 的方向、`set_window` 的宽高、触摸的 swap/mirror 三处必须一起改，否则只剩半边屏或点不准。
+
+**注意**：`0x08` 是 BGR 位（本板滤色片为 BGR，实测必须置 1）；四个旋转值都是在它之上加位，改旋转时丢了 BGR 就会红蓝互换。
 
 ---
 
@@ -129,11 +132,12 @@ pub fn fill(&mut self, color: u16) -> Result<(), spi::Error>
 
 **先评估，别急着写**。三条路：
 
-| 路线 | 优点 | 代价 |
-| --- | --- | --- |
-| `embedded-graphics` | 纯 Rust、no_std、生态好，实现 `DrawTarget` 即可 | 无内置控件，UI 要自己搭 |
-| 手写 UI 层 | 完全可控，学习价值高 | 控件、动画、布局全自己写 |
-| LVGL（C 库） | 控件齐全，官方 demo 就是这套 | 要 `alloc` + PSRAM + C 绑定/移植层，复杂度跳一档 |
+
+| 路线                | 优点                                            | 代价                                             |
+| --------------------- | ------------------------------------------------- | -------------------------------------------------- |
+| `embedded-graphics` | 纯 Rust、no_std、生态好，实现 `DrawTarget` 即可 | 无内置控件，UI 要自己搭                          |
+| 手写 UI 层          | 完全可控，学习价值高                            | 控件、动画、布局全自己写                         |
+| LVGL（C 库）        | 控件齐全，官方 demo 就是这套                    | 要 `alloc` + PSRAM + C 绑定/移植层，复杂度跳一档 |
 
 **前置条件**：M2–M6 完成；启用 `alloc`；PSRAM 三件套（`esp-hal` features `unstable`+`psram`、`ESP_HAL_CONFIG_PSRAM_MODE=octal`、`psram_allocator!`、**release 构建**）。
 
@@ -164,14 +168,15 @@ pub fn fill(&mut self, color: u16) -> Result<(), spi::Error>
 
 ## 决策记录（待定，别提前拍死）
 
-| 问题 | 现状 | 何时必须定 |
-| --- | --- | --- |
-| 列偏移用 0 还是 34 | 未实测 | M2 第一步 |
-| 是否引入 `embedded-graphics` | 倾向引入 | M7 之前 |
-| 手写 UI 还是 LVGL | 未定 | M7 |
-| 是否上 DMA | 未用 | M9 |
-| 旋转支持 | 未做 | M6 |
-| `alloc` / PSRAM | 未启用 | M7 或 M8 |
+
+| 问题                         | 现状     | 何时必须定 |
+| ------------------------------ | ---------- | ------------ |
+| 列偏移用 0 还是 34           | **34**（实测） | 已定（M2） |
+| 是否引入 `embedded-graphics` | 倾向引入 | M7 之前    |
+| 手写 UI 还是 LVGL            | 未定     | M7         |
+| 是否上 DMA                   | 未用     | M9         |
+| 旋转支持                     | 未做     | M6         |
+| `alloc` / PSRAM              | 未启用   | M7 或 M8   |
 
 ## 本阶段不做
 
@@ -179,7 +184,7 @@ pub fn fill(&mut self, color: u16) -> Result<(), spi::Error>
 
 ## 参考资料
 
-- esp-hal 文档：<https://docs.espressif.com/projects/rust/esp-hal/1.2.2/index.html>
+- esp-hal 文档：[https://docs.espressif.com/projects/rust/esp-hal/1.2.2/index.html](https://docs.espressif.com/projects/rust/esp-hal/1.2.2/index.html)
 - JD9853 数据手册（本地）：`docs/JD_9853_DS_Preliminary_V0_00_20230424_161c1b3786.pdf`（CASET/PASET/RAMWR 在 P121–P125，MADCTL 在 P64）
 - ESP32-S3 数据手册 / 技术参考手册（本地 `docs/`）
-- 官方 C demo：已从仓库删除；需要对照 C 实现时，从 <https://docs.waveshare.net/ESP32-S3-Touch-LCD-1.47/Resources-And-Documents/> 重新下载 Demo zip
+- 官方 C demo：已从仓库删除；需要对照 C 实现时，从 [https://docs.waveshare.net/ESP32-S3-Touch-LCD-1.47/Resources-And-Documents/](https://docs.waveshare.net/ESP32-S3-Touch-LCD-1.47/Resources-And-Documents/) 重新下载 Demo zip

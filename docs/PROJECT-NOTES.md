@@ -136,11 +136,11 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 - 命令/数据靠 DC 区分；窗口命令 `0x2A` CASET（Column Address Set，列范围）、`0x2B` PASET（Page Address Set，页 = 行范围），`0x2C` 写像素；RGB565，高字节先发。
 - 控制器 GRAM 240×320，面板只露 172 列 → 初始化里 `0x2A = 00 22 00 CD`（Start_X=34, End_X=205）；`0x2B = 00 00 01 3F`（CASET 与 PASET 的合法轴分别是 0..239 / 0..319；34 只是面板接线偏移，不进地址）。
 - 完整初始化序列在 `docs/HARDWARE-NOTES.md` §3（含延时），源自官方 C 驱动 `esp_lcd_jd9853.c`。
-- 关键时序：复位后 `SLPOUT(0x11)` 等 **120ms**；`0x3A` 出现两次（先 `0x55`，最后 `0x05`），照抄别"优化"。
+- 关键时序：复位后 `SLPOUT(0x11)` 等 **120ms**；`0x3A` 写 `0x55`（16bpp）。官方 demo 末尾还发了一次 `0x3A = 0x05`，那是 RGB 接口字段填了无效值 `000`，属残留，**别抄**（手册 P143）。
 - 数据量：172×320×2 = **110,080 字节/帧**；80MHz 理论 ~11ms/帧。
 
-- **反色**：官方 demo 初始化末尾调 `esp_lcd_panel_invert_color(panel, true)`，即发 `0x21` INVON；不发的话，T3 填 `0xFFFF` 可能出现黑白互换。
-- **可视窗口的坑**：init 表把 `0x2A` 设为 `34..205`（240 宽 GRAM 中取 172 列），但 demo 里 `set_gap(0,34)` 被注释掉、`draw_bitmap` 又按 0..171 下窗口。**到底用 0..171 还是 34..205 必须上板实测**，这是 T3 第一步。
+- **反色**：官方 demo 初始化末尾调 `esp_lcd_panel_invert_color(panel, true)`，即发 `0x21` INVON；**但实测本板不发 `0x21` 白色也正常**（T3 已验证），所以当前代码不需要它。
+- **可视窗口（2026-12-08 已实测）**：面板内部**不**做 34 偏移，Rust 侧必须自己加 —— `X_OFFSET = 34`，在 `set_window` 内对 x0/x1 相加，调用方传逻辑坐标 0..171；用 0 会整体错位。四色整屏填满，验证通过。
 - `0x2C` 之后地址自动自增；**整帧只发一次 `0x2C`**，中途重发会把地址复位到窗口起点，画面会重复。
 
 ### AXS5106L
@@ -153,7 +153,7 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 
 1. ~~背光点亮~~（已完成，`Backlight` 模块）。
 2. ~~最小 init（T2）~~（已完成：reset → 0x11 → 120ms → 0x3A=0x55 → 0x29，真板点亮）。
-3. **T3 整屏纯色**：`set_window` + 一次 `0x2C` + 分块发 172x320x2 字节；先定窗口偏移（0..171 还是 34..205）与字节序，再看是否补 `0x21`。
+3. ~~T3 整屏纯色~~（已完成：`X_OFFSET = 34` 实测成立、`0x36 = 0x08` 修好 BGR、白/红/绿/蓝整屏验证通过）。**下一步 M3 绘图原语**，见 `docs/ROADMAP.md`。
 4. 完整初始化表（照抄 `docs/HARDWARE-NOTES.md` §3），再做一帧刷新测速、DMA / 双缓冲。
 5. 触摸读点 → LVGL。
 
@@ -180,3 +180,41 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 - 官方 demo（C，含 Arduino 与 ESP-IDF 两份实现）：从官方 Resources 页下载；项目里曾解压过，后被用户清掉。需要时重新下载对照。
 - 第三方 ESP-IDF 驱动参考：https://github.com/mydazy/esp_lcd_jd9853
 - esp-hal 文档：https://docs.espressif.com/projects/rust/esp-hal/1.2.2/index.html
+
+## 10. rustdoc 注释约定
+
+- 用 **rustdoc**（`///` 与 `/** */`），不是 Doxygen。`\param` / `\brief` / `\return` 不会被解析，别写。
+- 结构固定：一句话摘要 → 空行 → 正文 →（可选）`# Arguments` / `# Errors` / `# Panics` / `# Examples`。
+- **返回 `Result` 的 public 函数必须写 `# Errors`**：crate 根已开 `#![warn(clippy::missing_errors_doc)]`，门禁 `-D warnings` 会红。
+- **`pub` 项必须有文档**：`src/lib.rs` 已开 `#![warn(missing_docs)]`。新加 `pub mod` 时模块本身要写 `//!`，否则同样红。不要用 `#[allow(missing_docs)]` 绕过 —— 该问的是"它真的需要 pub 吗"。
+- 交叉引用写 `[`Jd9853::fill`]` 或 `[`spi::Error`]`，rustdoc 会校验目标存在（这条靠 `cargo doc` 生效，clippy 不管）。
+- **文档里的示例代码块请标 `text` 而不是 `rust`**：这个 crate 只能在 Xtensa 目标上编译，标成 rust 会被 `cargo test` 当 doc-test 在宿主机编译，必然失败。
+- 本地查看：`cargo doc --no-deps --document-private-items --open`（不加后两个参数看不到私有函数）。
+- 私有辅助函数鼓励写 `///`（编辑器悬停可见），但不被 lint 强制。
+## 11. 提交信息约定
+
+格式：`{emoji} {TYPE}: 中文简述`。emoji 后一个空格，TYPE 全大写，冒号用半角，冒号后一个空格。正文可选，只写"为什么"，不重复 diff 能看出的内容。
+
+| emoji | TYPE | 用途 |
+| --- | --- | --- |
+| 📦 | NEW | 新功能、新模块、新文件 |
+| 👌 | IMPROVE | 改进已有实现、重构、补注释 |
+| 📖 | DOC | 文档、笔记、README |
+| 🐛 | FIX | 修 bug |
+| 🎨 | STYLE | 只改格式或命名，行为不变 |
+| ♻️ | REFACTOR | 不改外部行为的重构 |
+| ✅ | TEST | 测试 |
+| ⚡ | PERF | 性能 |
+| 🔧 | CHORE | 构建、配置、工具链 |
+| 🔥 | REMOVE | 删除代码或文件 |
+| 🚧 | WIP | 半成品，别进 main |
+
+- **一次提交只做一件事**：能用单个 TYPE 概括；跨类型就拆成多个提交。
+- 简述写"做了什么"，不写"改了哪个文件"：`📦 NEW: 封装 Backlight`，不是 `📦 NEW: 修改 backlight.rs`。
+- 中文提交必须用文件传参，避免 MSYS 编码问题：
+
+  ```bash
+  git commit -F .git/msg.txt
+  ```
+
+- 历史包袱：早期提交里有 `feat:` / `docs:` / `chore:` 小写英文（脚手架生成阶段），不改写已推送的历史；新提交统一用上表。
