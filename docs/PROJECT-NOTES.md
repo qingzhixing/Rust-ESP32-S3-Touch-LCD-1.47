@@ -3,7 +3,7 @@
 > 这份文档是给**下一个会话的 AI**（以及未来的自己）看的：项目当前状态、已定决策、踩过的坑、下一步计划。
 > 新的对话开始时，先读这份和 `AGENTS.md`，再读 `docs/HARDWARE-NOTES.md`（驱动参数），基本就能接上。
 
-最后更新：2026-12-07
+最后更新：2026-12-08
 
 ## 1. 项目目标与协作约定
 
@@ -63,20 +63,31 @@ GPIO46 ─ R13 1K ─ B  T1 8050 (NPN)  C
 ## 3. 当前代码状态
 
 ```
-src/lib.rs            # no_std 库，pub mod backlight
-src/backlight.rs      # Backlight 抽象（已完成并用真板验证）
-src/bin/main.rs       # 入口：初始化 esp-hal + 创建 Backlight
+src/lib.rs                # no_std 库：pub mod backlight; pub mod display;
+src/backlight.rs          # Backlight 抽象（真板验证过）
+src/display/mod.rs        # pub mod jd9853; pub use jd9853::Jd9853;
+src/display/jd9853.rs     # Jd9853：reset / write_cmd / write_data / write_cmd_data / init
+src/bin/main.rs           # 入口：背光 + SPI/GPIO + Jd9853::init
 ```
 
-`Backlight` 设计（已定）：
+Backlight（已完成，真板验证）：
 
-- `Backlight { pin: Output<'static> }`，`new(pin: Output<'static>)`。**不在 new 里吃 Peripherals**，句柄由调用方创建。
-- 方法：`on() / off() / toggle() / set(bool) / is_enabled()`，全部返回 `()`（`Infallible`，不需要 Result）。
-- `is_enabled()` 用 `is_set_high()` 回读，注意语义是"命令状态"而非"屏真的亮着"。
-- 极性用 `BACKLIGHT_ON_LEVEL` / `BACKLIGHT_OFF_LEVEL` 两个常量表达。**已知可改进点**：两个常量之间没有类型约束，理论上可以被写成同一电平；将来做 PWM 时建议换成单一 bool（`BACKLIGHT_ACTIVE_HIGH`）或由 `level_for(on: bool)` 统一推导。
-- `main.rs` 目前每次循环 `toggle()`，背光在 500ms 闪烁——做屏初始化前应去掉，避免"黑屏+闪背光"干扰判断。
+- 单个 `Output<'static>`，`new(pin)` 不吞 Peripherals；方法 `on/off/toggle/set/is_enabled`，返回 `()`。
+- 极性收敛为单一常量 `BACKLIGHT_ACTIVE_HIGH: bool`，`set()` 与 `is_enabled()` 都从它推导，不会两处说反。
+- `toggle()` 直接 `pin.toggle()`，绕过 `set()`，两种极性下都安全；`is_enabled()` 只是命令状态，不代表屏真的亮。
 
-已验证（真板，COM5）：烧录成功，16MB Flash、分区表正常，串口每 500ms 输出 `INFO - Hello world!`。
+Jd9853（T1 + T2 完成，真板点亮）：
+
+- 持有 `Spi<'d, Blocking>` + `cs/dc/rst: Output<'d>`；`new()` 只组装，不动电平（初始 CS=High、DC=Low、RST=High）。
+- `pub fn reset()`：RST 低 10ms → 高 10ms（手册下限：TRESETL ≥ 10us、释放后 ≥ 10ms）。
+- `fn write_cmd(cmd)`：委托 `write_cmd_data(cmd, &[])`。
+- `fn write_data(data)`：CS 低 → DC 高 → 发 → CS 高。当前无人调用，用 `#[expect(dead_code, reason=...)]` 暂压；T3 用上后必须删属性，否则 `unfulfilled_lint_expectation` 会让 clippy 红。
+- `pub fn write_cmd_data(cmd, data)`：同一个 CS 窗口内发 cmd + 参数，失败也保证 `cs.set_high()`。目前是 `pub` 而 `write_cmd` 是私有，风格不一致；T3 定型时建议降为私有，只对外暴露语义方法（`set_window` / `fill`）。
+- `pub fn init()`：`reset()` → `0x11` → 120ms → `0x3A=0x55`(RGB565) → `0x29`。尚未发 `0x21` INVON，见 §7 反色坑。
+
+main.rs 现状：先 `backlight.on()`，再配 SPI2（80MHz，SCK=38 / MOSI=39）、CS=21 / DC=45 / RST=40，`lcd.init().expect(...)`，之后 `loop { spin_loop() }`。
+
+门禁（2026-12-08 实测全绿）：`cargo fmt --all -- --check`、`cargo clippy --all-features --workspace -- -D warnings`、`cargo build`。真板现象：背光亮 + 屏上出现随机噪点。
 
 ## 4. 命令速查（Windows / MSYS Bash）
 
@@ -128,6 +139,10 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 - 关键时序：复位后 `SLPOUT(0x11)` 等 **120ms**；`0x3A` 出现两次（先 `0x55`，最后 `0x05`），照抄别"优化"。
 - 数据量：172×320×2 = **110,080 字节/帧**；80MHz 理论 ~11ms/帧。
 
+- **反色**：官方 demo 初始化末尾调 `esp_lcd_panel_invert_color(panel, true)`，即发 `0x21` INVON；不发的话，T3 填 `0xFFFF` 可能出现黑白互换。
+- **可视窗口的坑**：init 表把 `0x2A` 设为 `34..205`（240 宽 GRAM 中取 172 列），但 demo 里 `set_gap(0,34)` 被注释掉、`draw_bitmap` 又按 0..171 下窗口。**到底用 0..171 还是 34..205 必须上板实测**，这是 T3 第一步。
+- `0x2C` 之后地址自动自增；**整帧只发一次 `0x2C`**，中途重发会把地址复位到窗口起点，画面会重复。
+
 ### AXS5106L
 
 - I2C 写寄存器 `0x01`（1 字节），随后读 **14 字节**。
@@ -137,9 +152,9 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 ## 8. 下一步计划（里程碑）
 
 1. ~~背光点亮~~（已完成，`Backlight` 模块）。
-2. **最小 init**：复位 → `0x11` → 等 120ms → `0x3A=0x05` → `0x29`，然后整屏灌纯色，验证窗口偏移与字节序。
-3. 完整初始化表（照抄 `docs/HARDWARE-NOTES.md` §3）。
-4. 写一帧 + 测速；再上 DMA / 双缓冲。
+2. ~~最小 init（T2）~~（已完成：reset → 0x11 → 120ms → 0x3A=0x55 → 0x29，真板点亮）。
+3. **T3 整屏纯色**：`set_window` + 一次 `0x2C` + 分块发 172x320x2 字节；先定窗口偏移（0..171 还是 34..205）与字节序，再看是否补 `0x21`。
+4. 完整初始化表（照抄 `docs/HARDWARE-NOTES.md` §3），再做一帧刷新测速、DMA / 双缓冲。
 5. 触摸读点 → LVGL。
 
 待决问题：
