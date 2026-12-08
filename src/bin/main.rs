@@ -70,8 +70,9 @@ fn main() -> ! {
     let dc = Output::new(peripherals.GPIO45, Level::Low, OutputConfig::default());
     let rst = Output::new(peripherals.GPIO40, Level::High, OutputConfig::default());
 
-    let _lcd = Jd9853::new(spi, cs, dc, rst);
-    info!("JD9853 bus ready");
+    let mut lcd = Jd9853::new(spi, cs, dc, rst);
+    lcd.init().expect("JD9853 init");
+    info!("JD9853 initialized.");
 
     loop {
         core::hint::spin_loop();
