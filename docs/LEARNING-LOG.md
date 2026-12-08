@@ -23,3 +23,10 @@
 - 学到：SPI2 是控制器、IO38/39 是板级接线，靠 with_sck/with_mosi 在代码里连；esp_hal::Config 只管启动配置（主频），与引脚无关；Blocking 在 crate 根。
 - 卡住：字段未读 → clippy -D warnings 报 dead_code；用 #[expect(dead_code, reason=...)] 暂压，T2 读到字段时会强制删掉。
 - 下一步：T2 写 reset() + write_cmd()，发 0x11 / 0x3A / 0x29。
+## 2026-12-08 · T2：初始化序列跑通（屏点亮）
+- 做了什么：`reset()`（RST 低 10ms → 高 10ms）、`write_cmd` / `write_data` / `write_cmd_data`、`init()`（0x11 → 120ms → 0x3A=0x55 → 0x29）；上板后屏幕点亮。
+- 学到：CS 是「呼叫谁」、DC 是「命令还是数据」、SCL 是「何时采样」；一条命令的全部参数要留在同一个 CS 窗口内（手册只保证「数据与下一条命令之间」可以拉高）。
+- 学到：手册给的是最小值（TRESETL ≥ 10us、复位释放后 ≥ 10ms、SLPOUT 后 120ms），demo 写的 10ms 是保守放大，不是魔法值。
+- 踩坑：`write_cmd_data` 最初写成 `write_cmd` + `write_data` 串联，会在命令和参数之间抬 CS；虽然多半能跑，但依赖了手册没承诺的行为。
+- 卡住：`write_data` 暂时没人调用 → dead_code；用 `#[expect(dead_code, reason=...)]` 标注，T3 用上后要删掉属性（否则 `unfulfilled_lint_expectation`）。
+- 下一步：T3 用 0x2A/0x2B 设窗口、0x2C 连续发 172×320×2 字节纯色；注意官方 demo 最后调了 `invert_color(true)`（0x21），若发白色却显示黑，先查反色。
