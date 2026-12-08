@@ -9,6 +9,7 @@
 
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
+use esp_hal::delay::Delay;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::main;
 use esp_hal::spi::master::Spi;
@@ -74,8 +75,19 @@ fn main() -> ! {
     lcd.init().expect("JD9853 init");
     info!("JD9853 initialized.");
 
+    let delay = Delay::new();
+
     loop {
-        core::hint::spin_loop();
+        for (color, color_str) in [
+            (0xFFFF, "WHITE"),
+            (0xF800, "RED"),
+            (0x07E0, "GREEN"),
+            (0x001F, "BLUE"),
+        ] {
+            lcd.fill(color).expect("LCD fill color");
+            info!("Fill color: {}", color_str);
+            delay.delay_millis(1000);
+        }
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.2.2/examples
