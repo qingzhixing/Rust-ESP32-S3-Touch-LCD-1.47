@@ -13,9 +13,10 @@ use esp_hal::delay::Delay;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::main;
 use esp_hal::spi::master::Spi;
-use esp_hal::time::Rate;
+use esp_hal::time::{Instant, Rate};
 use esp32_s3_touch_lcd::backlight::Backlight;
 use esp32_s3_touch_lcd::display::Jd9853;
+use esp32_s3_touch_lcd::display::rgb565;
 use log::info;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
@@ -79,13 +80,19 @@ fn main() -> ! {
 
     loop {
         for (color, color_str) in [
-            (0xFFFF, "WHITE"),
-            (0xF800, "RED"),
-            (0x07E0, "GREEN"),
-            (0x001F, "BLUE"),
+            (rgb565::WHITE, "WHITE"),
+            (rgb565::RED, "RED"),
+            (rgb565::GREEN, "GREEN"),
+            (rgb565::BLUE, "BLUE"),
         ] {
+            let t0 = Instant::now();
             lcd.fill(color).expect("LCD fill color");
-            info!("Fill color: {}", color_str);
+            let t1 = Instant::now();
+            info!(
+                "Fill color: {} took {} ms.",
+                color_str,
+                (t1 - t0).as_millis()
+            );
             delay.delay_millis(1000);
         }
     }

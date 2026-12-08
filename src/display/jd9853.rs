@@ -14,6 +14,8 @@ use esp_hal::gpio::Output;
 use esp_hal::spi::master::Spi;
 use esp_hal::{Blocking, spi};
 
+use crate::display::Rgb565;
+
 /// 面板逻辑宽度（像素）。
 ///
 /// 只有 172 列可见，而控制器 GRAM 有 240 列，差值见 [`X_OFFSET`]。
@@ -160,34 +162,110 @@ impl<'d> Jd9853<'d> {
         Ok(())
     }
 
-    /// 用单色填满整屏（172×320 像素）。
+    /// 用单色填充一个矩形区域。
     ///
-    /// `color` 是 RGB565、高字节先发，例如红 `0xF800`、绿 `0x07E0`、蓝 `0x001F`、白 `0xFFFF`。
+    /// 这是整个驱动唯一的绘制原语：先 `set_window` 圈定范围，再发一次
+    /// RAMWR(`0x2C`)，然后把 `h` 行像素连续灌进去。其它方法（[`Self::fill`]、
+    /// [`Self::fill_rows`]、[`Self::draw_rect`]）都是它的组合。
     ///
-    /// 整帧 110,080 字节，内部按行（344 字节）分 320 批发送；全程只发一次
-    /// RAMWR(0x2C)，靠控制器地址自增走完窗口 —— 中途重发 `0x2C` 会把地址复位，画面会重复。
+    /// 坐标是逻辑坐标（左上角为原点），`X_OFFSET` 由 `set_window` 内部补上；
+    /// `w` 或 `h` 为 0 时直接成功返回，什么都不写。
+    ///
+    /// 内存：固定用 344 B（一整行宽）的栈缓冲，再按 `w` 切片复用；不分配堆，
+    /// 所以宽度不同也不会改变栈占用。
+    ///
+    /// # Arguments
+    ///
+    /// * `x`, `y` — 矩形左上角，逻辑坐标
+    /// * `w`, `h` — 宽高（像素），必须满足 `x + w <= WIDTH`、`y + h <= HEIGHT`
+    /// * `color` — 填充色
     ///
     /// # Errors
     ///
-    /// SPI 写失败时返回 [`spi::Error`]；此时屏幕只被填了一部分。
-    pub fn fill(&mut self, color: u16) -> Result<(), spi::Error> {
-        self.set_window(0, 0, WIDTH - 1, HEIGHT - 1)?;
+    /// SPI 传输失败时返回 [`spi::Error`]；此时矩形只被填了一部分。
+    pub fn fill_rect(
+        &mut self,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+        color: Rgb565,
+    ) -> Result<(), spi::Error> {
+        // 边界
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
 
+        debug_assert!(x + w <= WIDTH && y + h <= HEIGHT, "rect out of screen");
+
+        self.set_window(x, y, x + w - 1, y + h - 1)?;
         // RAMWR
         self.write_cmd(0x2C)?;
 
-        // 准备一行像素
-        let pair = color.to_be_bytes(); // [高字节, 低字节]
-        let mut row = [0u8; WIDTH as usize * 2];
+        // 宽度上界 Buffer
+        let mut buf = [0u8; WIDTH as usize * 2];
+        // 截取对应长度
+        let row = &mut buf[..w as usize * 2];
         for px in row.chunks_exact_mut(2) {
-            px.copy_from_slice(&pair);
+            px.copy_from_slice(&color.to_be_bytes());
         }
-
-        // 逐行写满
-        for _ in 0..HEIGHT {
-            self.write_data(&row)?;
+        for _ in 0..h {
+            self.write_data(row)?;
         }
 
         Ok(())
+    }
+
+    /// 用单色刷满整屏（`WIDTH × HEIGHT`）。
+    ///
+    /// 等价于 `fill_rect(0, 0, WIDTH, HEIGHT, color)`。
+    ///
+    /// # Errors
+    ///
+    /// SPI 传输失败时返回 [`spi::Error`]，屏幕会停在半帧状态。
+    pub fn fill(&mut self, color: Rgb565) -> Result<(), spi::Error> {
+        self.fill_rect(0, 0, WIDTH, HEIGHT, color)
+    }
+
+    /// 从第 `y` 行开始，连续填充 `rows` 行整行宽的色块。
+    ///
+    /// 适合画进度条、分区背景：一次窗口调用刷多行，比逐行 `fill_rect` 少几个
+    /// 命令窗口。
+    ///
+    /// # Errors
+    ///
+    /// SPI 传输失败时返回 [`spi::Error`]；`y + rows > HEIGHT` 时 `debug` 构建
+    /// 会触发断言。
+    pub fn fill_rows(&mut self, y: u16, rows: u16, color: Rgb565) -> Result<(), spi::Error> {
+        self.fill_rect(0, y, WIDTH, rows, color)
+    }
+
+    /// 画一个空心矩形的四条边框，边框厚度 1 像素。
+    ///
+    /// 四条边各自是一个窗口，都按整长绘制：上下是 `w × 1`，左右是 `1 × h`。
+    /// 四个角因此被写两次——无害，换来的是不用为 `h - 2` 写任何退化判断。
+    ///
+    /// 宽或高为 0 时什么都不画（否则 `y + h - 1` 会下溢）。
+    ///
+    /// # Errors
+    ///
+    /// SPI 传输失败时返回 [`spi::Error`]；`w` 或 `h` 为 0 时直接成功返回。
+    pub fn draw_rect(
+        &mut self,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+        color: Rgb565,
+    ) -> Result<(), spi::Error> {
+        // 空矩形不画（否则 y + h - 1 会下溢）
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
+
+        self.fill_rect(x, y, w, 1, color)?; // 上
+        self.fill_rect(x, y + h - 1, w, 1, color)?; // 下
+        self.fill_rect(x, y, 1, h, color)?; // 左
+        self.fill_rect(x + w - 1, y, 1, h, color) // 右
     }
 }
