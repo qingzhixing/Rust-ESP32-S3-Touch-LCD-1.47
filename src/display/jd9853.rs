@@ -221,8 +221,8 @@ impl<'d> Jd9853<'d> {
         let mut buf = [0u8; WIDTH as usize * 2];
         // 截取对应长度
         let row = &mut buf[..w as usize * 2];
-        for px in row.chunks_exact_mut(2) {
-            px.copy_from_slice(&color.to_be_bytes());
+        for px in row.as_chunks_mut::<2>().0 {
+            *px = color.to_be_bytes();
         }
         for _ in 0..h {
             self.write_data(row)?;
