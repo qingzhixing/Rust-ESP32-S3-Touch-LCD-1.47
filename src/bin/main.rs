@@ -8,7 +8,7 @@
 #![deny(clippy::large_stack_frames)]
 
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{Circle, PrimitiveStyle};
+use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::gpio::{Level, Output, OutputConfig};
@@ -78,12 +78,14 @@ fn main() -> ! {
     lcd.fill(BLACK).expect("fill");
     info!("JD9853 initialized.");
 
+    // 性能对照：同一块 200×100 区域，走默认逐像素实现是 976 ms，
+    // 覆盖 fill_solid 后只要 7 ms（约 140 倍），瓶颈从事务数变成 SPI 带宽。
     let t = Instant::now();
-    Circle::new(Point::new(110, 36), 100)
-        .into_styled(PrimitiveStyle::with_stroke(rgb565::WHITE, 2))
+    Rectangle::new(Point::new(60, 36), Size::new(200, 100))
+        .into_styled(PrimitiveStyle::with_fill(rgb565::WHITE))
         .draw(&mut lcd)
-        .expect("circle");
-    info!("Draw circle: {} ms", t.elapsed().as_millis());
+        .expect("filled rect");
+    info!("filled rect: {} ms", t.elapsed().as_millis());
 
     loop {
         core::hint::spin_loop();
