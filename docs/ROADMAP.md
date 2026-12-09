@@ -3,7 +3,7 @@
 > 给未来的自己 + 下一个接手的 AI。这份文档只回答三件事：**现在到哪了、下一步做什么、怎么算做完**。
 > 上游文档：[PROJECT-NOTES.md](PROJECT-NOTES.md)（状态/命令/踩坑）、[HARDWARE-NOTES.md](HARDWARE-NOTES.md)（JD9853 与 AXS5106L 参数）、[LEARNING-LOG.md](LEARNING-LOG.md)（学习记录）。
 
-最后更新：2026-12-08
+最后更新：2026-12-09
 
 ---
 
@@ -16,7 +16,7 @@
 | M1     | JD9853 复位与初始化（T2）          | 已完成，真板点亮（随机噪点） |
 | M2     | 显示基础：set_window + fill（T3）  | 已完成，整屏四色上板         |
 | M3     | 绘图原语：矩形、分块填充、颜色     | 已完成，验收画面上板；屏已切横屏 320×172 |
-| M4     | 文字渲染：字模、draw_char/draw_str | **下一步**                   |
+| M4     | 文字渲染：embedded-graphics 适配层 | **下一步**                   |
 | M5     | 触摸：I2C + AXS5106L 读点          | 未开始                       |
 | M6     | 交互整合：旋转、按钮、坐标映射     | 旋转已完成（`0x28` 横屏），触摸/按钮未开始 |
 | M7     | 图形库 / LVGL 选型与接入           | 未开始                       |
@@ -92,15 +92,52 @@ pub fn fill(&mut self, color: u16) -> Result<(), spi::Error>
 
 ---
 
-## M4 · 文字渲染
+## M4 · 文字渲染（方案：embedded-graphics）
 
 **目标**：屏幕上能打印字符串和数字。
 
-**交付**：位图字模表（先用 8×16 或 5×7 英文/数字）+ `draw_char` / `draw_str`。
+**路线决策（2026-12-09）**：不手写点阵，引入 `embedded-graphics` 做适配层。
 
-**验收**：打印 `Hello Rust`，再打印一个每秒 +1 的计数器。
+- 选它的理由：`mono_font` 是静态字模表，`no_std`、无 `alloc` 也能用；换行、字号、以后的图标和控件都省事。
+- 代价：要给 `Jd9853` 实现 e-g 的 `DrawTarget`，多一层 trait 适配。
+- 退路：e-g 只活在 `src/display/eg.rs` 里，驱动本身不依赖它；删掉这个文件就回到纯驱动。
 
-**坑**：字模放 `const`/`static`（走 flash，别塞栈）；中文渲染不在本阶段（要另找字模或字体引擎）；注意字符串换行与裁剪。
+**交付**
+
+- `Cargo.toml` 加 `embedded-graphics = "0.8"`（当前 0.8.2，无 feature 开关，默认即可）。
+- 新文件 `src/display/eg.rs` + `pub mod eg;`，三个 impl：
+  - `impl PixelColor for Rgb565 { type Raw = RawU16; }` —— `Rgb565` 已满足 `Copy + PartialEq`，不用改类型定义。
+  - `impl OriginDimensions for Jd9853<'_>` → `Size::new(WIDTH as u32, HEIGHT as u32)`，自动获得 `Dimensions`。
+  - `impl DrawTarget for Jd9853<'_>`：`type Color = Rgb565; type Error = spi::Error;`，`draw_iter` 是唯一必需方法，再覆盖 `fill_solid` / `fill_contiguous` 提性能。
+- `main`：`Text::new("Hello Rust", Point::new(x, y), MonoTextStyle::new(&FONT_6X10, WHITE)).draw(&mut lcd)`。
+
+**为什么必须覆盖默认实现（成本账）**
+
+e-g 默认的 `fill_solid` / `fill_contiguous` 都用 `draw_iter` 逐像素画。这条屏一个像素要付 `0x2A`+4、`0x2B`+4、`0x2C`、2 字节 = **3 个 CS 窗口**；整屏 55,040 像素 ≈ 16.5 万次事务，而整块写只要 1 个窗口 + 110 KB。所以：
+
+- `fill_solid` → 一次 `fill_rect`；
+- `fill_contiguous` → 按行拆 `fill_rect`（每行一个窗口；一个字 ≈ 10 行，比逐像素快 6 倍）。
+
+**`fill_contiguous` 的三个要点**
+
+1. 颜色流是**整个 `area` 的 row-major**，屏外部分也占位。先裁剪再迭代必然错位；必须按行消费 `area.width` 个颜色，只写落在裁剪区内的列。
+2. 裁剪后中途跳列，不能"一个窗口灌到底"（`0x2C` 之后是顺序填满窗口）。分两条路：`clip == *area` 时一个窗口 + 一次 `0x2C` 顺序写；被裁过则逐行 `fill_rect`。
+3. 裁剪用 `Rectangle::intersection(&self.bounding_box())`；交集零尺寸直接返回（但颜色流要么消费掉、要么丢弃迭代器）。
+
+**验收**
+
+1. 只实现 `draw_iter`：画一个描边 `Circle`，位置/颜色正确（慢没关系）。
+2. 补上 `fill_solid` / `fill_contiguous`：同画面计时明显变短（用 `Instant` 打日志）。
+3. `Text` 打印 `Hello Rust`，再打印每秒 +1 的计数器。
+4. 三道门禁全绿。
+
+**坑**
+
+- `draw_iter` 必须静默丢弃越界像素（画圆、画线会给出屏外坐标）；`Pixel` 坐标是 `i32`，自己判 `0..WIDTH` / `0..HEIGHT`。
+- `Text` 的 `Point` 是**基线**起点，不是包围盒左上角；第一版先把 y 放中间，看到字再换算。
+- `mono_font` 没有 feature 开关（0.8.2 的 features 只有 `defmt`/`fixed_point`/`nalgebra_support`，default 为空），`embedded_graphics::mono_font::ascii::FONT_6X10` 直接可用。
+- 别把 e-g 自带的 `Rgb565` 导进来，和我们的同名类型冲突。
+- 只覆盖 ASCII；中文渲染不在本阶段。
 
 ---
 
@@ -147,6 +184,8 @@ pub fn fill(&mut self, color: u16) -> Result<(), spi::Error>
 | 手写 UI 层          | 完全可控，学习价值高                            | 控件、动画、布局全自己写                         |
 | LVGL（C 库）        | 控件齐全，官方 demo 就是这套                    | 要 `alloc` + PSRAM + C 绑定/移植层，复杂度跳一档 |
 
+**注**：`embedded-graphics` 已在 M4 提前引入（只作 `DrawTarget` 适配层），M7 只需决定「在它上面自建 UI」还是「上 LVGL」。
+
 **前置条件**：M2–M6 完成；启用 `alloc`；PSRAM 三件套（`esp-hal` features `unstable`+`psram`、`ESP_HAL_CONFIG_PSRAM_MODE=octal`、`psram_allocator!`、**release 构建**）。
 
 **验收**：跑起一个对方库的示例界面，帧率可接受。
@@ -182,7 +221,7 @@ pub fn fill(&mut self, color: u16) -> Result<(), spi::Error>
 | 问题                         | 现状     | 何时必须定 |
 | ------------------------------ | ---------- | ------------ |
 | 列偏移用 0 还是 34           | **34**（实测） | 已定（M2） |
-| 是否引入 `embedded-graphics` | 倾向引入 | M7 之前    |
+| 是否引入 `embedded-graphics` | **已定：M4 引入**（只当 `DrawTarget` 适配层） | 已定（2026-12-09） |
 | 手写 UI 还是 LVGL            | 未定     | M7         |
 | 是否上 DMA                   | 未用     | M9         |
 | 旋转支持                     | 未做     | M6         |

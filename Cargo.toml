@@ -1,8 +1,8 @@
 [package]
-edition      = "2024"
-name         = "esp32-s3-touch-lcd"
+edition = "2024"
+name = "esp32-s3-touch-lcd"
 rust-version = "1.95"
-version      = "0.1.0"
+version = "0.1.0"
 
 [[bin]]
 name = "esp32-s3-touch-lcd"
@@ -13,7 +13,7 @@ esp-hal = { version = "~1.2.2", features = ["esp32s3", "log-04"] }
 
 
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32s3", "log-04"] }
-log                    = "0.4.27"
+log = "0.4.27"
 
 critical-section = "1.2.0"
 esp-backtrace = { version = "0.20.0", features = [
@@ -22,7 +22,7 @@ esp-backtrace = { version = "0.20.0", features = [
   "println",
 ] }
 esp-println = { version = "0.18.0", features = ["esp32s3", "log-04"] }
-
+embedded-graphics = "0.8" #  2D graphics library
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
 [profile.dev]
@@ -31,7 +31,7 @@ esp-println = { version = "0.18.0", features = ["esp32s3", "log-04"] }
 opt-level = "s"
 
 [profile.release]
-codegen-units = 1     # LLVM can perform better optimizations using a single thread
-debug         = 2     # prefer slower builds but better debugging experience
-lto           = 'fat'
-opt-level     = 's'
+codegen-units = 1 # LLVM can perform better optimizations using a single thread
+debug = 2         # prefer slower builds but better debugging experience
+lto = 'fat'
+opt-level = 's'
