@@ -67,3 +67,16 @@
   - 偏移 34 的来源是 `(240 − 172) / 2`，两侧对称，所以翻方向时数值不变 —— 但**挂在哪根轴会变**（竖屏挂 x，横屏挂 y）。
 - 卡住：以为“改了寄存器画面就会转”，盯着屏等了 24 秒没反应，其实是 GRAM 里的像素不会自己搬家。
 - 下一步：横屏定稿后进 M4 文字渲染。
+
+## 2026-12-09 · M4：embedded-graphics 适配层 + 文字上板
+
+- 做了什么：`Cargo.toml` 加 `embedded-graphics = "0.8"`；新文件 `src/display/embedded_graphics.rs`，给 `Jd9853` 实现 `PixelColor for Rgb565`、`OriginDimensions`、`DrawTarget`（`draw_iter` 必需，覆盖 `fill_solid` / `fill_contiguous` 提性能）；main 换成 5 步自测（描边圆 / 实心矩形 / 负坐标裁剪 / 1 px 黑白细条 / 文字含右边界裁剪），每步 `Instant` 计时。
+- 实测：圆 9 ms、实心矩形 1 ms、裁剪矩形 0 ms、128 px 单像素条纹 6 ms、15 个字符 16 ms（≈1.07 ms/字）。
+- 学到：
+  - **相对下标 vs 绝对坐标**：`fill_contiguous` 的颜色流按 area 排列，下标从 area 左上角算，而 `fill_span` 收的是屏幕坐标，必须加 `x_offset`。漏了不报错，只是所有文字叠到 x=0。
+  - **闭区间要三处对齐**：注释写 `[start, end]`、宽度算 `end - start + 1`，判断却写 `end > start`，1 px 宽的段就全丢了——字里的竖笔变细甚至消失，屏幕不报错也不 panic。
+  - **行内游程**（`prev` + `run_start`）比"前瞻下一个颜色"少一次 carry，但最后一段不会自己结束，必须在行尾补一次 flush；收尾用实际读到的 `last_x` 而不是 `w - 1`。
+  - **e-g 的文字路径由样式决定**：设了 `background_color` 走 `Both` → 我们的 `fill_contiguous`；只设 `text_color` 走 `Foreground` → `parent.draw_iter` 逐像素（每像素 3 个 CS 窗口）。
+  - 成本：文字约 1 ms/字（6×10、约 15 条单像素段/字），UI 标签够用，整屏刷字不可行。
+- 卡住：`draw_iter` 里"界内就 continue"写反，圆画不出来还以为是数据问题；`fill_contiguous` 被 clippy 的 `collapsible_if` 卡过一次门禁。
+- 下一步：M5 触摸（I2C0，0x63，读 14 字节）。

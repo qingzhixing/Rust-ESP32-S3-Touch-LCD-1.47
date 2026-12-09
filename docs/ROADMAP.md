@@ -16,7 +16,7 @@
 | M1     | JD9853 复位与初始化（T2）          | 已完成，真板点亮（随机噪点） |
 | M2     | 显示基础：set_window + fill（T3）  | 已完成，整屏四色上板         |
 | M3     | 绘图原语：矩形、分块填充、颜色     | 已完成，验收画面上板；屏已切横屏 320×172 |
-| M4     | 文字渲染：embedded-graphics 适配层 | **下一步**                   |
+| M4     | 文字渲染：embedded-graphics 适配层 | 已完成，5 项自测上板（2026-12-09） |
 | M5     | 触摸：I2C + AXS5106L 读点          | 未开始                       |
 | M6     | 交互整合：旋转、按钮、坐标映射     | 旋转已完成（`0x28` 横屏），触摸/按钮未开始 |
 | M7     | 图形库 / LVGL 选型与接入           | 未开始                       |
@@ -92,7 +92,9 @@ pub fn fill(&mut self, color: u16) -> Result<(), spi::Error>
 
 ---
 
-## M4 · 文字渲染（方案：embedded-graphics）
+## M4 · 文字渲染（方案：embedded-graphics，已完成）
+
+**状态**：已完成（2026-12-09，5 项自测上板）。
 
 **目标**：屏幕上能打印字符串和数字。
 
@@ -115,20 +117,28 @@ pub fn fill(&mut self, color: u16) -> Result<(), spi::Error>
 
 e-g 默认的 `fill_solid` / `fill_contiguous` 都用 `draw_iter` 逐像素画。这条屏一个像素要付 `0x2A`+4、`0x2B`+4、`0x2C`、2 字节 = **3 个 CS 窗口**；整屏 55,040 像素 ≈ 16.5 万次事务，而整块写只要 1 个窗口 + 110 KB。所以：
 
-- `fill_solid` → 一次 `fill_rect`；
-- `fill_contiguous` → 按行拆 `fill_rect`（每行一个窗口；一个字 ≈ 10 行，比逐像素快 6 倍）。
+- `fill_solid` → 交集裁剪后一次 `fill_rect`；
+- `fill_contiguous` → 按行做**游程合并**：同一行相邻的同色像素并成一条 `fill_span`，纯色块一行只发一个窗口头；文字（6×10、带背景色）实测 ≈1.07 ms/字。
 
-**`fill_contiguous` 的三个要点**
+**`fill_contiguous` 的三个要点（最终实现）**
 
-1. 颜色流是**整个 `area` 的 row-major**，屏外部分也占位。先裁剪再迭代必然错位；必须按行消费 `area.width` 个颜色，只写落在裁剪区内的列。
-2. 裁剪后中途跳列，不能"一个窗口灌到底"（`0x2C` 之后是顺序填满窗口）。分两条路：`clip == *area` 时一个窗口 + 一次 `0x2C` 顺序写；被裁过则逐行 `fill_rect`。
-3. 裁剪用 `Rectangle::intersection(&self.bounding_box())`；交集零尺寸直接返回（但颜色流要么消费掉、要么丢弃迭代器）。
+1. 颜色流是**整个 `area` 的 row-major**，屏外部分也占位。先裁剪再迭代必然错位；必须按行消费 `area.width` 个颜色（`by_ref().take(w)`），只写落在屏内的列。
+2. 颜色流的下标**相对 `area.top_left`**，而 `fill_span` 收绝对屏幕坐标：列要加 `x_offset = area.top_left.x`，行要加 `area.top_left.y`。漏掉列偏移时文字会全部叠到 x=0。
+3. 行内用 `prev` + `run_start` 做游程合并：颜色一变关掉上一段，**行尾必须再补一次 flush**（最后一段不会自己结束）；收尾用实际读到的 `last_x`，颜色流提前耗尽时不会多画。
 
-**验收**
+**验收（2026-12-09 上板通过）**
 
-1. 只实现 `draw_iter`：画一个描边 `Circle`，位置/颜色正确（慢没关系）。
-2. 补上 `fill_solid` / `fill_contiguous`：同画面计时明显变短（用 `Instant` 打日志）。
-3. `Text` 打印 `Hello Rust`，再打印每秒 +1 的计数器。
+| 项 | 走的路径 | 实测 |
+| --- | --- | --- |
+| 直径 80、2 px 描边圆 | `draw_iter` | 9 ms |
+| 80×40 实心矩形 | `fill_solid` | 1 ms |
+| 从 x=−20 起的 60×30 矩形（交集裁剪） | `fill_solid` | 0 ms |
+| 128 px 黑白交替细条（64 条单像素段） | `fill_contiguous` | 6 ms |
+| `"Hello, e-g!"` + `"clip"`（共 15 字） | `fill_contiguous`（`Both`） | 16 ms ≈ 1.07 ms/字 |
+
+1. `draw_iter` 单独可用（描边圆位置/颜色正确）。
+2. `fill_solid` / `fill_contiguous` 覆盖后计时明显下降（同面积实心矩形 976 ms → 1 ms）。
+3. `Text` 能打印 ASCII 并正确裁剪（中文字模不在本阶段，计数器留到 M6）。
 4. 三道门禁全绿。
 
 **坑**
@@ -138,6 +148,8 @@ e-g 默认的 `fill_solid` / `fill_contiguous` 都用 `draw_iter` 逐像素画�
 - `mono_font` 没有 feature 开关（0.8.2 的 features 只有 `defmt`/`fixed_point`/`nalgebra_support`，default 为空），`embedded_graphics::mono_font::ascii::FONT_6X10` 直接可用。
 - 别把 e-g 自带的 `Rgb565` 导进来，和我们的同名类型冲突。
 - 只覆盖 ASCII；中文渲染不在本阶段。
+- **文字走快路径的前提**：`MonoTextStyle` 必须设 `background_color`。e-g 0.8.2 里带背景色走 `Both` → `parent.fill_contiguous`；只设 `text_color` 走 `Foreground` → `parent.draw_iter` 逐像素，慢一个数量级。
+- 闭区间语义要在函数名、注释、比较符三处一致：判断写成 `end > start` 会静默丢掉所有 1 px 宽的段（字里所有竖笔变细），既不 panic 也不报错。
 
 ---
 
