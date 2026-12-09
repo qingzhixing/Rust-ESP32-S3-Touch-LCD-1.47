@@ -7,17 +7,17 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
+use embedded_graphics::prelude::*;
+use embedded_graphics::primitives::{Circle, PrimitiveStyle};
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
-use esp_hal::delay::Delay;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::main;
 use esp_hal::spi::master::Spi;
 use esp_hal::time::{Instant, Rate};
 use esp32_s3_touch_lcd::backlight::Backlight;
 use esp32_s3_touch_lcd::display::Jd9853;
-use esp32_s3_touch_lcd::display::jd9853::{HEIGHT, WIDTH};
-use esp32_s3_touch_lcd::display::rgb565;
+use esp32_s3_touch_lcd::display::rgb565::{self, BLACK};
 use log::info;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
@@ -75,57 +75,19 @@ fn main() -> ! {
 
     let mut lcd = Jd9853::new(spi, cs, dc, rst);
     lcd.init().expect("JD9853 init");
+    lcd.fill(BLACK).expect("fill");
     info!("JD9853 initialized.");
 
-    // 横屏验收：先整屏单色（查黑边与偏移），再画四边 + 原点（查方向）
-    let delay = Delay::new();
-
     let t = Instant::now();
-    lcd.fill(rgb565::WHITE).expect("fill white");
-    info!("整屏白色: {} ms", t.elapsed().as_millis());
-    delay.delay_millis(800);
-
-    let t = Instant::now();
-    lcd.fill(rgb565::RED).expect("fill red");
-    info!("整屏红色: {} ms", t.elapsed().as_millis());
-    delay.delay_millis(500);
-
-    draw_landscape_check(&mut lcd).expect("landscape check");
+    Circle::new(Point::new(110, 36), 100)
+        .into_styled(PrimitiveStyle::with_stroke(rgb565::WHITE, 2))
+        .draw(&mut lcd)
+        .expect("circle");
+    info!("Draw circle: {} ms", t.elapsed().as_millis());
 
     loop {
         core::hint::spin_loop();
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.2.2/examples
-}
-
-/// 横屏验收图：四条边各一个颜色 + 左上角青色块，用来判断方向和偏移。
-///
-/// - 边缘没有黑缝、白框四边都贴住出光区 → `WIDTH` / `HEIGHT` / `Y_OFFSET` 都对
-/// - 红条在上、蓝条在下 → 没有上下颠倒（颠倒就翻 `MADCTL` 的 MY 位）
-/// - 青色块在左上 → 逻辑原点在左上
-/// - 中间的白线是水平线 → 横屏成功；若变成竖线，说明 MV 没生效、还是竖屏被裁
-fn draw_landscape_check(lcd: &mut Jd9853<'_>) -> Result<(), esp_hal::spi::Error> {
-    use rgb565::{BLACK, BLUE, RED, WHITE};
-
-    let yellow = rgb565::Rgb565::new(0xFFE0);
-    let cyan = rgb565::Rgb565::new(0x07FF);
-
-    lcd.fill(BLACK)?;
-
-    // 三条粗边，剩下的右边留空，方便看出有没有整体偏移
-    lcd.fill_rect(0, 0, WIDTH, 6, RED)?;
-    lcd.fill_rect(0, HEIGHT - 6, WIDTH, 6, BLUE)?;
-    lcd.fill_rect(0, 0, 6, HEIGHT, yellow)?;
-
-    // 青色原点块
-    lcd.fill_rect(12, 12, 48, 20, cyan)?;
-
-    // 水平中线：横屏时是横的，竖屏被裁时会变竖
-    lcd.fill_rows(HEIGHT / 2, 2, WHITE)?;
-
-    // 边框最后画，保证四边闭合
-    lcd.draw_rect(0, 0, WIDTH, HEIGHT, WHITE)?;
-
-    Ok(())
 }

@@ -14,7 +14,7 @@ use esp_hal::gpio::Output;
 use esp_hal::spi::master::Spi;
 use esp_hal::{Blocking, spi};
 
-use crate::display::Rgb565;
+use super::Rgb565;
 
 /// 面板逻辑宽度（像素）。
 ///

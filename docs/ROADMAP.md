@@ -100,12 +100,12 @@ pub fn fill(&mut self, color: u16) -> Result<(), spi::Error>
 
 - 选它的理由：`mono_font` 是静态字模表，`no_std`、无 `alloc` 也能用；换行、字号、以后的图标和控件都省事。
 - 代价：要给 `Jd9853` 实现 e-g 的 `DrawTarget`，多一层 trait 适配。
-- 退路：e-g 只活在 `src/display/eg.rs` 里，驱动本身不依赖它；删掉这个文件就回到纯驱动。
+- 退路：e-g 只活在 `src/display/embedded_graphics.rs` 里，驱动本身不依赖它；删掉这个文件就回到纯驱动。
 
 **交付**
 
 - `Cargo.toml` 加 `embedded-graphics = "0.8"`（当前 0.8.2，无 feature 开关，默认即可）。
-- 新文件 `src/display/eg.rs` + `pub mod eg;`，三个 impl：
+- 新文件 `src/display/embedded_graphics.rs` + `pub mod embedded_graphics;`，三个 impl：
   - `impl PixelColor for Rgb565 { type Raw = RawU16; }` —— `Rgb565` 已满足 `Copy + PartialEq`，不用改类型定义。
   - `impl OriginDimensions for Jd9853<'_>` → `Size::new(WIDTH as u32, HEIGHT as u32)`，自动获得 `Dimensions`。
   - `impl DrawTarget for Jd9853<'_>`：`type Color = Rgb565; type Error = spi::Error;`，`draw_iter` 是唯一必需方法，再覆盖 `fill_solid` / `fill_contiguous` 提性能。
