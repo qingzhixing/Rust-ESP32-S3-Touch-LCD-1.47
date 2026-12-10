@@ -119,7 +119,6 @@ fn main() -> ! {
                 draw_cross(&mut lcd, sx, sy, rgb565::WHITE).expect("cross");
                 last_touch = Some((sx, sy));
             }
-            // 抬起后不擦十字：保留最后落点，台阶 4 的读数条也要靠它显示。
             Ok(None) => {}
             Err(e) => warn!("touch read failed: {:?}", e),
         }
