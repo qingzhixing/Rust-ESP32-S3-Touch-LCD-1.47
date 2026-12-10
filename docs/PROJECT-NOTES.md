@@ -116,6 +116,8 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 - 工程由 `esp-generate 2.0.0` 生成，参数见 `src/bin/main.rs` 顶部注释（`-o esp32s3 -o esp32s3-wroom-1-octal-psram -o stack-smashing-protection -o esp-backtrace -o log -o ci -o agents -o vscode -o esp`）。
 - `alloc` **未启用**（没有 `esp-alloc`），不要用 `Vec`/`String`/`Box`。
 - PSRAM **未启用**。要启用需三件套：esp-hal features 加 `unstable` + `psram`、`[env] ESP_HAL_CONFIG_PSRAM_MODE="octal"`、代码里 `esp_alloc::psram_allocator!`，且必须 release 构建。当前 110KB 帧缓冲放静态区够用，暂不需要。
+- **LVGL 构建环境变量**（lvgl-rust 0.3.2 + LVGL 9.6，全部写在 `.cargo/config.toml` 的 `[env]`，2026-12-10）：`CC_xtensa_esp32s3_none_elf=xtensa-esp32s3-elf-gcc`（否则 LVGL 的 C 源码被 host gcc 编译，架构不匹配）；`CFLAGS_xtensa_esp32s3_none_elf=-mlongcalls`（防 `relocation truncated to fit: R_XTENSA_SLOT0_OP`）；`BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf=-I<...>/xtensa-esp-elf/xtensa-esp-elf/include`（bindgen 要能找 `inttypes.h`，路径必须套两层）；`DEP_LV_CONFIG_PATH=lvgl_conf`（否则 `lvgl-rust-sys` 的 build 脚本在 build/main.rs:233 panic）；`TMP`/`TEMP` 指向 `target`（原因见 §6 第 10 条）。
+- `lvgl_conf/lv_conf.h` 从 lvgl-rust 源码的 `conf/lv_conf.h` 原样拷贝（`LV_COLOR_DEPTH 16`、`LV_COLOR_FORMAT_DEFAULT=RGB565`、OBJ_ID 三行已启用），改 LVGL 配置只改这个文件。
 - `.vscode/settings.json` 里 `rust-analyzer.cargo.allTargets=false` + `check.allTargets=false` + `check.overrideCommand=["cargo","check","--message-format=json"]`，这是为绕开 `--all-targets` 在 no_std 工程上编 test harness 的假报错（`can't find crate for test`）。改完要 `Rust Analyzer: Restart Server`。
 
 ## 6. 踩过的坑（别重犯）
@@ -129,6 +131,8 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 7. **MSYS 下 curl `-o /dev/null` 会生成名为 `CON` 的实体文件**（Windows 保留设备名，删不掉，需 PowerShell `\\?\` 前缀删除）。
 8. **PDF 解析不能用来断言电路连通性**（见 §2 背光）。判断硬件行为以官方 C 代码/原理图目视为准。
 9. **`git push` 卡住不报错**（2026-12-10 实测）：直连 `github.com:22` 会 TCP 超时，Git 只挂着不输出（同一条 `ssh -T` 几分钟前还能成功，属线路抽风）。修法：`~/.ssh/config` 给 `github.com` 加一行 `ProxyCommand C:/PROGRA~1/Git/mingw64/bin/connect.exe -H 127.0.0.1:7890 %h %p` —— `connect.exe` 是 Git for Windows 自带的 HTTP CONNECT 小工具，8.3 短名用来避开路径空格，`-H` 表示走 HTTP 代理（Clash 默认 7890）。代理没开时 push 会立刻 `Connection refused` 而不是卡两分钟。已写入本机 `~/.ssh/config`。
+10. **构建 LVGL 时报 `Cannot create temporary file in C:\Users\QINGZH~1\AppData\Local\Temp: Permission denied`**（2026-12-10 实测）：这是 **gcc 自己**打印的（退出码 3）—— gcc 编译 C 源码要往临时目录写中间文件，而本机上**由 cargo 构建脚本派生的进程写 `%TEMP%` 及工作区外目录都被拒**（实测 `CreateFileA` 返回 `ERROR_ACCESS_DENIED`=5，fopen 得 `errno=13`；同一个探测程序从 bash 直接跑却能写）。后果不止 build 失败：`lvgl-rust-sys` 的 build 脚本失败会让 `cargo check` 以 101 退出，rust-analyzer 随即报 `Cargo watcher failed, the command produced no valid metadata`，看起来像"r-a 坏了"。修法：`.cargo/config.toml` 的 `[env]` 里 `TMP = { value = "target", relative = true, force = true }`，`TEMP` 同理 —— `force = true` **必须加**，cargo 的 `[env]` 默认不覆盖 shell 里已有的同名变量（实测过）；C 编译器的临时文件因此落在 `target/`，`cargo clean` 一并清掉。
+11. **`Inherited flag "-fstack-protector-all" is not supported by the currently used CC` 警告**：来自 `.cargo/config.toml` 的 `-Z stack-protector=all`，是 cc-rs 对 C 编译器家族探测时的提示，不影响编译结果，可忽略。
 
 ## 7. 驱动知识摘要（详见 `docs/HARDWARE-NOTES.md`）
 
