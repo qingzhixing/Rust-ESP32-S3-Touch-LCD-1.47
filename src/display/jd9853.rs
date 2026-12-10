@@ -177,14 +177,25 @@ impl<'d> Jd9853<'d> {
         Ok(())
     }
 
+    /// 把矩形裁到屏幕内；面积为零或完全在屏外返回 `None`。
+    fn clip_rect(x: u16, y: u16, w: u16, h: u16) -> Option<(u16, u16, u16, u16)> {
+        if w == 0 || h == 0 || x >= WIDTH || y >= HEIGHT {
+            return None;
+        }
+        Some((x, y, w.min(WIDTH - x), h.min(HEIGHT - y)))
+    }
+
     /// 用单色填充一个矩形区域。
     ///
     /// 这是整个驱动唯一的绘制原语：先 `set_window` 圈定范围，再发一次
     /// RAMWR(`0x2C`)，然后把 `h` 行像素连续灌进去。其它方法（[`Self::fill`]、
     /// [`Self::fill_rows`]、[`Self::draw_rect`]）都是它的组合。
     ///
-    /// 坐标是逻辑坐标（左上角为原点），[`Y_OFFSET`] 由 `set_window` 内部补上；
-    /// `w` 或 `h` 为 0 时直接成功返回，什么都不写。
+    /// 坐标是逻辑坐标（左上角为原点），[`Y_OFFSET`] 由 `set_window` 内部补上。
+    ///
+    /// **越界按裁剪处理**：只画落在屏幕内的那部分；`w`/`h` 为 0 或整块都在屏外时
+    /// 直接成功返回，一个像素都不写（见 [`Self::clip_rect`]）。所以调用方不必自己
+    /// clamp，代价是贴边的图形会被切掉一截。
     ///
     /// 内存：固定用 `WIDTH * 2` = 640 B（一整行宽）的栈缓冲，再按 `w` 切片复用；不分配堆，
     /// 所以宽度不同也不会改变栈占用。
@@ -192,7 +203,7 @@ impl<'d> Jd9853<'d> {
     /// # Arguments
     ///
     /// * `x`, `y` — 矩形左上角，逻辑坐标
-    /// * `w`, `h` — 宽高（像素），必须满足 `x + w <= WIDTH`、`y + h <= HEIGHT`
+    /// * `w`, `h` — 宽高（像素），可以超出屏幕，超出部分被裁掉
     /// * `color` — 填充色
     ///
     /// # Errors
@@ -206,12 +217,9 @@ impl<'d> Jd9853<'d> {
         h: u16,
         color: Rgb565,
     ) -> Result<(), spi::Error> {
-        // 边界
-        if w == 0 || h == 0 {
+        let Some((x, y, w, h)) = Self::clip_rect(x, y, w, h) else {
             return Ok(());
-        }
-
-        debug_assert!(x + w <= WIDTH && y + h <= HEIGHT, "rect out of screen");
+        };
 
         self.set_window(x, y, x + w - 1, y + h - 1)?;
         // RAMWR
@@ -249,8 +257,7 @@ impl<'d> Jd9853<'d> {
     ///
     /// # Errors
     ///
-    /// SPI 传输失败时返回 [`spi::Error`]；`y + rows > HEIGHT` 时 `debug` 构建
-    /// 会触发断言。
+    /// SPI 传输失败时返回 [`spi::Error`]；`y + rows > HEIGHT` 时超出部分被裁掉。
     pub fn fill_rows(&mut self, y: u16, rows: u16, color: Rgb565) -> Result<(), spi::Error> {
         self.fill_rect(0, y, WIDTH, rows, color)
     }
@@ -260,7 +267,8 @@ impl<'d> Jd9853<'d> {
     /// 四条边各自是一个窗口，都按整长绘制：上下是 `w × 1`，左右是 `1 × h`。
     /// 四个角因此被写两次——无害，换来的是不用为 `h - 2` 写任何退化判断。
     ///
-    /// 宽或高为 0 时什么都不画（否则 `y + h - 1` 会下溢）。
+    /// 宽或高为 0 时什么都不画（否则 `y + h - 1` 会下溢）。贴边时四条边各自
+    /// 由 `fill_rect` 裁剪，所以边框可能只画出屏内那一段。
     ///
     /// # Errors
     ///
