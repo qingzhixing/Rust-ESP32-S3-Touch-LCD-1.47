@@ -80,7 +80,6 @@ fn main() -> ! {
     lcd.fill(BLACK).expect("fill");
     info!("JD9853 initialized.");
 
-    // 字体固定 6×10；Text 的 Point 是基线（默认 Alphabetic），y=150 时字形占 140..150。
     let mono = || {
         MonoTextStyleBuilder::new()
             .font(&FONT_10X20)
