@@ -114,6 +114,13 @@ fn write_pixels(&mut self, buf: &[u16]);                          // 0x2C + DC=1
 即 `x = ((data[2+6i] & 0x0F) << 8) | data[3+6i]`，`y = ((data[4+6i] & 0x0F) << 8) | data[5+6i]`。
 触摸区 172×320（rotation=0，不 swap）；驱动本身不做裁剪，示例在应用层钳制越界。
 
+补充（2026-12-10，据官方 C 驱动与 toto04/axs5106l 源码核对）：
+
+- **写侧没有配置命令**：官方 `touch_axs5106_init()` 函数体为空，芯片只靠 RST 引脚复位。
+- **读法是两个独立事务**：官方先 `i2c_master_transmit(reg, 1)` 再 `i2c_master_receive(buf, len)`，中间有 STOP，不是 repeated START。
+- **`0x08` 是芯片 ID 寄存器**，读 3 字节，首字节非零即视为正常（第三方驱动用作初始化判据）。
+- **点数务必 `& 0x0F`**：第三方 Rust 驱动写成 `data[1] as usize`，高位非零时会误判成 16 点。
+
 ## 5. 背光
 
 - 引脚 46，LEDC 10-bit，`duty = brightness * (1024 - 1) / 100`，5 kHz。
