@@ -17,9 +17,9 @@
 | M2     | 显示基础：set_window + fill（T3）  | 已完成，整屏四色上板                       |
 | M3     | 绘图原语：矩形、分块填充、颜色     | 已完成，验收画面上板；屏已切横屏 320×172  |
 | M4     | 文字渲染：embedded-graphics 适配层 | 已完成，5 项自测上板（2026-12-09）         |
-| M5     | 触摸：I2C + AXS5106L 读点          | 计划已定（2026-12-10），三台阶未开始       |
-| M6     | 交互整合：旋转、按钮、坐标映射     | 旋转已完成（`0x28` 横屏），触摸/按钮未开始 |
-| M7     | 图形库 / LVGL 选型与接入           | 未开始                                     |
+| M5     | 触摸：I2C + AXS5106L 读点          | 已完成台阶 1–3（2026-12-10），台阶 4 跳过           |
+| M6     | 交互整合：旋转、按钮、坐标映射     | 旋转已完成；按钮收进 M7（LVGL 控件提供）             |
+| M7     | 图形库 / LVGL 选型与接入           | 进行中：LVGL 9.6（`lvgl-rust`），台阶 0 可行性验证待做 |
 | M8     | SD 卡与图片显示                    | 未开始                                     |
 | M9     | 性能与收尾：DMA、双缓冲、发布      | 未开始                                     |
 
@@ -426,87 +426,25 @@ fn clip_rect(x: u16, y: u16, w: u16, h: u16) -> Option<(u16, u16, u16, u16)> {
 
 同一条边界也能消掉 `draw_rect`、`fill_span` 里的手工 `max(0)/min`；但 `fill_contiguous` 里「每行必须消费 w 个颜色」的不变量不能动——那是颜色流对齐问题，与裁剪无关。
 
-### 台阶 4（选做）：把读数画到屏上
+### 台阶 4（选做）：已跳过（2026-12-10）
 
-**目标**：底部留一条状态栏，实时显示 `x=… y=…`。
+**决定**：不做屏上读数条，直接转 M7 的 LVGL 接入。
 
-**不用自己点阵字模**：`embedded-graphics 0.8` 已是依赖，`src/display/embedded_graphics.rs` 也给 `Jd9853` 实现了 `DrawTarget`（`fill_solid`/`fill_contiguous` 都做了游程合并），`Text` 直接 `draw(&mut lcd)` 就行，一屏字只有几十条 `fill_span`。
+**理由**：读数条的价值只是“确认读到的值在变”，而 LVGL 起来之后一个 `label` 就能显示坐标；现在手写的定长缓冲 + `Text` 当天就要作废。把时间投给 M7 的可行性验证更划算。
 
-**1. 先解决“数字怎么变字符串”**：`no_std` + 无 `alloc`，`format!`/`String` 都没有。最小做法是给一个定长缓冲实现 `core::fmt::Write`：
+**保留**：屏上的十字不删 —— 在 LVGL 画出第一个控件之前，它是唯一的手感反馈。
 
-```rust
-use core::fmt::Write as _;
-
-/// 定长行缓冲：代替 `String`，溢出直接返回 `fmt::Error` 而不是扩容。
-struct LineBuf {
-    buf: [u8; 24],
-    len: usize,
-}
-
-impl LineBuf {
-    fn new() -> Self {
-        Self { buf: [0; 24], len: 0 }
-    }
-
-    fn as_str(&self) -> &str {
-        core::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
-    }
-}
-
-impl core::fmt::Write for LineBuf {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let end = self.len + s.len();
-        if end > self.buf.len() {
-            return Err(core::fmt::Error);
-        }
-        self.buf[self.len..end].copy_from_slice(s.as_bytes());
-        self.len = end;
-        Ok(())
-    }
-}
-```
-
-写完就能用标准写法拼字符串：`let _ = write!(&mut line, "x={} y={}", x, y);`
-
-**2. 画字**
-
-```rust
-use embedded_graphics::{
-    mono_font::{ascii::FONT_6X10, MonoTextStyle},
-    prelude::*,
-    text::Text,
-};
-
-Text::new(line.as_str(), Point::new(4, 152), MonoTextStyle::new(&FONT_6X10, WHITE))
-    .draw(&mut lcd)
-    .expect("text");
-```
-
-- `Point` 是**字框左上角**（默认 `Baseline::Top`），不是基线；要按基线对齐用 `Text::with_baseline`。
-- `FONT_6X10` 每字符步进 6 px，320 px 一行放得下 53 个字符；另有 `FONT_9X18`、`FONT_10X20`、`FONT_8X13_BOLD`。
-- 返回 `Result<(), spi::Error>`，和驱动其它方法一致；字形里只有 ASCII，中文没有字形。
-
-**3. 只重画变化的部分**：整屏 `fill` 会闪。读数条固定在底部 `y = 148..168`，值变了才：先 `fill_rect(0, 148, WIDTH, 20, BLACK)` 清条，再画字；用 `shown: Option<(u16, u16)>` 记住上次画的值。
-
-**4. 和十字共存**：擦十字用的是黑块，十字落到读数条上会把字擦掉。先选简单取舍——`map_to_screen` 最后把 `sy` 收到 `0..148`（`sy.min(147)`），读数条就不会被十字盖住。
-
-| 现象 | 先查什么 |
-| --- | --- |
-| 屏上是方块/乱码 | 字形只有 ASCII，中文、全角符号没有 |
-| 数字位数变短后有残留 | 清条宽度要按**最长**字符串算，不是按本次长度 |
-| 整屏在闪 | 每帧调了 `fill`/`fill_rows`，改成只刷读数条 |
-| 文字整体偏半行 | `Point` 是字框左上角，不是基线 |
 ---
 
-## M6 · 交互整合
+## M6 · 交互整合（已收编进 M7，2026-12-10）
 
-**目标**：屏幕 + 触摸联动，做一个能按的按钮。
+**状态**：旋转已完成（`0x28`）；按钮的命中测试与按下反馈不再手写 —— 用户决定直奔 LVGL，`button` 控件自带点击事件与状态样式。本节只保留旋转的实测结论，供 M7 的显示移植参考。
 
-**交付**：旋转支持 + 按钮命中测试 + 按下反色反馈。
+**原目标**：屏幕 + 触摸联动，做一个能按的按钮（旋转 + 命中测试 + 按下反色）。
 
 **旋转已实测（2026-12-08 定稿）**：横屏正立 = `0x28`（`0x08` BGR + `0x20` MV）。青色原点块落角：`0x88`(BGR+MY) 左下 = 竖屏 172×320 正立；`0xE8`(BGR+MV+MX+MY) 右下 = 横屏但转 180°；`0xA8`(BGR+MV+MY) 右上 = 横屏但左右反；`0x68`(BGR+MV+MX) 左下 = 横屏但上下反；`0x28`(BGR+MV) 左上 = **横屏 320×172 正立（当前取值）**。位含义：`0x20` MV 交换轴、`0x40` MX、`0x80` MY、`0x08` BGR（必须置 1，否则红蓝互换）。带 MV 时轴被交换，所以 MX 管上下、MY 管左右。改完寄存器**必须重画**，GRAM 里的旧像素不会跟着转。
 
-**验收**：两个按钮，点哪个串口打印哪个。
+**原验收**（已被 M7 台阶 3 取代）：两个按钮，点哪个串口打印哪个。
 
 **坑**：改旋转后，偏移挂哪根轴、`WIDTH`/`HEIGHT`、整帧行缓冲长度、触摸的 swap/mirror 必须一起改，否则只剩半边屏或点不准。
 
@@ -514,22 +452,68 @@ Text::new(line.as_str(), Point::new(4, 152), MonoTextStyle::new(&FONT_6X10, WHIT
 
 ---
 
-## M7 · 图形库 / LVGL 选型
+## M7 · LVGL 接入（2026-12-10 定稿：直奔 LVGL）
 
-**先评估，别急着写**。三条路：
+**决策**：选路 A —— 不手写 UI，直接接 LVGL。`embedded-graphics` 只保留成驱动层的 `DrawTarget` 适配（M4 已做），不再往上搭界面。
 
+**选型（2026-12-10 查证，不是凭印象）**：
 
-| 路线                | 优点                                            | 代价                                             |
-| --------------------- | ------------------------------------------------- | -------------------------------------------------- |
-| `embedded-graphics` | 纯 Rust、no_std、生态好，实现 `DrawTarget` 即可 | 无内置控件，UI 要自己搭                          |
-| 手写 UI 层          | 完全可控，学习价值高                            | 控件、动画、布局全自己写                         |
-| LVGL（C 库）        | 控件齐全，官方 demo 就是这套                    | 要 `alloc` + PSRAM + C 绑定/移植层，复杂度跳一档 |
+| 候选 | 结论 |
+| --- | --- |
+| `lvgl-rust` 0.3.2（LVGL 9.6，[repo](https://github.com/AlixANNERAUD/lvgl_rust)） | **选它**：真 `no_std`，默认**不需要堆**（对象放 `static`，用 `LvglAccess`/`Session` 保证独占访问）；底层 `lvgl-rust-sys` 用 `cc` 编译 LVGL 源码 |
+| `lvgl` 0.6.2（lvgl-rs） | 不选：绑的是 LVGL 8.x，`lvgl-sys` 依赖 `bindgen 0.64` + `cc`，安全性设计弱一档 |
 
-**注**：`embedded-graphics` 已在 M4 提前引入（只作 `DrawTarget` 适配层），M7 只需决定「在它上面自建 UI」还是「上 LVGL」。
+**两条共同门槛（躲不开，先认下来）**：
 
-**前置条件**：M2–M6 完成；启用 `alloc`；PSRAM 三件套（`esp-hal` features `unstable`+`psram`、`ESP_HAL_CONFIG_PSRAM_MODE=octal`、`psram_allocator!`、**release 构建**）。
+1. **要 C 编译器**：`lvgl-rust-sys` 默认开 `build-lvgl`，用 `cc` 交叉编译 LVGL 源码。Xtensa 目标要设 `CC_xtensa_esp32s3_none_elf=xtensa-esp32s3-elf-gcc`（`cc` 用 `CC_<target 下划线>` 读环境变量）。
+2. **要 libclang**：绑定由 `bindgen` 现场生成，构建脚本不传 `--target`（clang triple 由 Cargo target 推导）；clang 找不到目标头文件时用 `BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf` 补。本机 `clang` 目前不在 PATH 上，先装 LLVM。
 
-**验收**：跑起一个对方库的示例界面，帧率可接受。
+**风险（先写在最前面）**：`lvgl-rust` 的 README 第 198 行明说 **Xtensa（ESP32 / ESP32-S3）不在 CI 里构建**，这条路没人替我们验证过。所以台阶 0 只做一件事：**证明能编译过去**，不写任何功能。
+
+**前置条件**：M2–M5 已完成（是的）。`alloc` **默认不需要**；PSRAM 也**不必**（draw buffer 172×40×2 ≈ 13.7 KB，ESP32-S3 的 512 KB SRAM 够）。只有全屏双缓冲或大图才考虑 PSRAM。
+
+### 台阶 0：可行性验证（1 小时，能过再往下写）
+
+**目标**：`lvgl-rust-sys` 能在 `xtensa-esp32s3-none-elf` 上编译通过，`lv_init()` 上板不 panic。
+
+1. 装 LLVM（`winget install LLVM.LLVM`），确认 `clang --version` 可跑；把 LLVM 的 `bin` 加进 PATH。
+2. **拷一个空工程**去试，别在主线里试（用 `esp-generate` 再生成一份，或复制本工程后删掉业务代码）。
+3. `Cargo.toml` 加 `lvgl-rust = { version = "0.3", features = ["color_depth_16"] }`。
+4. `main` 里只留初始化 + 空循环（`lv_init()` 级别的调用），跑 `cargo build`。
+5. 过了就上板：串口能打出初始化前后的日志、不 panic。
+
+| 现象 | 原因 / 处理 |
+| --- | --- |
+| `cc` 报找不到编译器 | 设 `CC_xtensa_esp32s3_none_elf`；先确认 `xtensa-esp32s3-elf-gcc --version` 能跑 |
+| bindgen 报 `'xtensa' is not a recognized target` | 用 `BINDGEN_EXTRA_CLANG_ARGS_...` 指到 esp-idf 的 clang 头文件，或换 Espressif 的 esp-clang |
+| 链接报 `__udivdi3` 之类重复/未定义 | `compiler_builtins` 冲突，多为 `build-std` 配置问题 |
+| 固件塞不进 flash | 先砍控件/字体/主题，见 `documentation/how-to-guides/reduce-the-footprint.md` |
+
+**不过怎么办**：记下具体报错写进 `docs/PROJECT-NOTES.md`，当天定“换方案还是继续趟”，不要一个人硬啃三天。
+
+### 台阶 1：把屏交给 LVGL
+
+- 驱动加 `draw_bitmap(&mut self, x, y, w, h, colors: &[u16])`：和 `fill_rect` 同一条 `set_window` + `0x2C` 路径，区别只是颜色来自 RAM 缓冲，不重复发常量。
+- 注册 display：`lv_display_create(320, 172)` → 设 draw buffer（172×40，RGB565，`static` 数组）→ flush 回调里 `draw_bitmap` + `lv_display_flush_ready`。
+- **验收**：`lv_obj_set_style_bg_color(screen, red, 0)` 整屏变红；连续改色不闪、不撕裂。
+
+### 台阶 2：心跳 + 触摸输入
+
+- tick：`lv_tick_set_cb`，1 ms 递增（`esp-hal` 的 systimer 或定时中断计数）。
+- indev：`lv_indev_create()` + `set_type(POINTER)` + read 回调返回 `(x, y, pressed)`；x/y 复用现有 `map_to_screen`；抬起时 `pressed = false`，但坐标保持最后值。
+- **验收**：`label` 显示的坐标随手指变化，松手停住。
+
+### 台阶 3：第一个控件
+
+- `button` + `label`，点击事件改计数或颜色。
+- **验收**：点一下数字 +1；拖动不误触；贴边不崩（裁剪已在驱动层）。
+
+### 台阶 4（可选）：样式与字体
+
+- 主题、圆角、渐变；中文字体 `lv_font_*`（flash 大头，按需裁剪）。
+- **验收**：界面观感可接受，刷新 ≥ 20 fps。
+
+**移植资料（读这五篇就够）**：`documentation/how-to-guides/` 下的 `write-a-display-driver.md`、`write-an-input-driver.md`、`configure-lvgl.md`、`build-for-embedded-targets.md`、`reduce-the-footprint.md`。
 
 ---
 
@@ -564,10 +548,11 @@ Text::new(line.as_str(), Point::new(4, 152), MonoTextStyle::new(&FONT_6X10, WHIT
 | 列偏移用 0 还是 34           | **34**（实测）                                                    | 已定（M2）         |
 | 是否引入 `embedded-graphics` | **已定：M4 引入**（只当 `DrawTarget` 适配层）                     | 已定（2026-12-09） |
 | 触摸读法                     | **已定：照官方 `write` + `read` 两事务**（`write_read` 留作优化） | 已定（2026-12-10） |
-| 手写 UI 还是 LVGL            | 未定                                                              | M7                 |
+| 手写 UI 还是 LVGL            | **已定：LVGL 9.6（`lvgl-rust`）**                                  | 已定（2026-12-10） |
+| 屏上读数条（台阶 4）         | **已定：跳过**，交给 LVGL 的 `label`                               | 已定（2026-12-10） |
 | 是否上 DMA                   | 未用                                                              | M9                 |
-| 旋转支持                     | 未做                                                              | M6                 |
-| `alloc` / PSRAM              | 未启用                                                            | M7 或 M8           |
+| 旋转支持                     | **已定：`0x28`，横屏 320×172**                                    | 已定（2026-12-08） |
+| `alloc` / PSRAM              | **LVGL 默认都不需要**（draw buffer 13.7 KB 走 SRAM）               | M7 / M8 按需       |
 
 ## 本阶段不做
 

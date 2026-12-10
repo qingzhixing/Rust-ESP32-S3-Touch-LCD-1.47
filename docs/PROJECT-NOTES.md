@@ -158,13 +158,14 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 2. ~~最小 init（T2）~~（已完成：reset → 0x11 → 120ms → 0x3A=0x55 → 0x29，真板点亮）。
 3. ~~T3 整屏纯色~~（已完成：偏移 34 实测成立、`0x36` 修好 BGR、白/红/绿/蓝整屏验证通过）。方向已定横屏 `0x28`。**下一步 M4 文字渲染**，见 `docs/ROADMAP.md`。
 4. 完整初始化表（照抄 `docs/HARDWARE-NOTES.md` §3），再做一帧刷新测速、DMA / 双缓冲。
-5. ~~触摸读点~~（已完成台阶 1–3：复位探活 → 读 14 字节报文 → `read_point` + 轴映射 + 屏上十字，`sx = raw_y`、`sy = raw_x` 都不取反）。剩台阶 4（屏上读数条，选做，见 `docs/ROADMAP.md`），然后 M6 按钮联动。
+5. ~~触摸读点~~（已完成台阶 1–3：复位探活 → 读 14 字节报文 → `read_point` + 轴映射 + 屏上十字，`sx = raw_y`、`sy = raw_x` 都不取反）。台阶 4（屏上读数条）已决定跳过（2026-12-10）；M6 的按钮不再手写，收编进 M7。
+6. **M7 LVGL 接入**（进行中，2026-12-10 定稿）：选 `lvgl-rust` 0.3.2（LVGL 9.6，`no_std`、默认不需要堆）；代价是要目标平台的 C 编译器 + libclang，且 Xtensa 不在上游 CI 里构建——台阶 0 只验证“能编译通过”，细则见 `docs/ROADMAP.md`。
 
 待决问题：
 
 - 是否把驱动拆成独立 crate（当前建议：先放 `src/` 模块，等 API 定型再拆）。
 - PWM 亮度（LEDC 5kHz/10-bit，低速通道 0）——建议等有 UI 后再做，届时顺便把极性常量收敛成单一来源。
-- 是否启用 PSRAM（取决于是否要 LVGL 大缓冲）。
+- 是否启用 PSRAM：LVGL 默认**不需要**（draw buffer 约 13.7 KB，走 SRAM 就够）；只有全屏双缓冲或大图才考虑。
 
 ## 9. 资料索引
 
