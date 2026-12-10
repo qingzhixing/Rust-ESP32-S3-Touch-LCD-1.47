@@ -7,27 +7,28 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use embedded_graphics::mono_font::MonoTextStyleBuilder;
-use embedded_graphics::mono_font::ascii::FONT_10X20;
-use embedded_graphics::prelude::*;
-use embedded_graphics::text::Text;
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::i2c::master::{Config, I2c};
+use esp_hal::main;
 use esp_hal::spi::master::Spi;
 use esp_hal::time::Rate;
-use esp_hal::{main, spi};
 use esp32_s3_touch_lcd::backlight::Backlight;
-use esp32_s3_touch_lcd::display::rgb565::{self, BLACK};
-use esp32_s3_touch_lcd::display::{Jd9853, Rgb565};
+use esp32_s3_touch_lcd::display::lvgl_screen::{DRAW_BUF, SCREEN_CELL, Screen};
+use esp32_s3_touch_lcd::display::rgb565::BLACK;
+use esp32_s3_touch_lcd::display::{self, Jd9853};
 use esp32_s3_touch_lcd::touch::axs5106l_chip;
-use log::{info, warn};
+use log::info;
+use lvgl_rust::{Selector, Style};
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
 esp_bootloader_esp_idf::esp_app_desc!();
+
+struct Guard;
+unsafe impl lvgl_rust::LvglAccess for Guard {}
 
 #[allow(
     clippy::large_stack_frames,
@@ -83,19 +84,6 @@ fn main() -> ! {
     lcd.fill(BLACK).expect("fill");
     info!("JD9853 initialized.");
 
-    let mono = || {
-        MonoTextStyleBuilder::new()
-            .font(&FONT_10X20)
-            .text_color(rgb565::WHITE)
-            .background_color(BLACK)
-            .build()
-    };
-
-    Text::new("Hello, Embedded Graphics!", Point::new(10, 30), mono())
-        .draw(&mut lcd)
-        .expect("text");
-    info!("Embedded Graphics Text drawn.");
-
     let i2c = I2c::new(peripherals.I2C0, Config::default())
         .expect("I2C0 init")
         .with_sda(peripherals.GPIO42)
@@ -106,40 +94,44 @@ fn main() -> ! {
     touch.reset();
     info!("Touch ID = {:#04X}", touch.read_id().expect("touch id"));
 
-    let delay = Delay::new();
-    let mut last_touch: Option<(u16, u16)> = None;
+    let mut guard = Guard;
+    let mut lvgl = match lvgl_rust::init(&mut guard) {
+        Ok(lvgl) => lvgl,
+        Err(_) => panic!("LVGL init failed"),
+    };
+    info!("LVGL initialized.");
 
+    let screen = Screen::new(lcd); // lcd 被移动进去，之后不能再碰 lcd
+    let _display = lvgl_rust::Display::create(
+        &mut lvgl,
+        &SCREEN_CELL,
+        screen,
+        display::WIDTH as u32,  // 宽
+        display::HEIGHT as u32, // 高
+        lvgl_rust::DrawBuffers::single(&DRAW_BUF),
+        lvgl_rust::RenderMode::Partial, // 40 行一块，必须 Partial
+    )
+    .expect("display");
+    info!("LVGL Display created.");
+
+    static BG: Style = Style::new();
+    {
+        let mut st = lvgl.style(&BG);
+        st.set_bg_color(lvgl_rust::color::hex(0x2050A0));
+    } // st 在这里 drop → LVGL 收到「样式变了」的通知
+    {
+        let mut scr = lvgl.edit(|lv| lv.screen_active()).expect("screen");
+        scr.add_style(&BG, Selector::DEFAULT);
+    } // 必须在这里还回 lvgl 的独占借用，才能在循环里用 lvgl
+
+    let delay = Delay::new();
+
+    info!("LVGL loop start.");
     loop {
-        match touch.read_point() {
-            Ok(Some((rx, ry))) => {
-                let (sx, sy) = map_to_screen(rx, ry);
-                if let Some((px, py)) = last_touch {
-                    draw_cross(&mut lcd, px, py, BLACK).expect("erase");
-                }
-                draw_cross(&mut lcd, sx, sy, rgb565::WHITE).expect("cross");
-                last_touch = Some((sx, sy));
-            }
-            Ok(None) => {}
-            Err(e) => warn!("touch read failed: {:?}", e),
-        }
-        delay.delay_millis(20);
+        lvgl_rust::tick_inc(1);
+        lvgl.timer_handler();
+        delay.delay_millis(1);
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.2.2/examples
-}
-
-fn draw_cross(lcd: &mut Jd9853<'_>, x: u16, y: u16, color: Rgb565) -> Result<(), spi::Error> {
-    lcd.fill_rect(x.saturating_sub(6), y, 13, 1, color)?;
-    lcd.fill_rect(x, y.saturating_sub(6), 1, 13, color)?;
-    Ok(())
-}
-
-/// 面板原生（竖屏）坐标 → 屏上（横屏）坐标。
-///
-/// 横屏 `MADCTL = 0x28` 带 MV 位，两轴被交换；实测都不取反、不缩放。
-/// 越界不在这里处理，驱动会按裁剪丢掉屏外部分。
-fn map_to_screen(raw_x: u16, raw_y: u16) -> (u16, u16) {
-    let sx = raw_y; // 屏横轴 ← 触摸竖轴
-    let sy = raw_x; // 屏纵轴 ← 触摸横轴
-    (sx, sy)
 }

@@ -350,6 +350,7 @@ impl<'d> Jd9853<'d> {
                 rows
             );
         }
+
         let h = h.min(rows as u16);
         if h == 0 {
             return Ok(());
@@ -363,6 +364,83 @@ impl<'d> Jd9853<'d> {
             let out = &mut buf[..w_usize * 2];
             for (px, &c) in out.as_chunks_mut::<2>().0.iter_mut().zip(row) {
                 *px = c.to_be_bytes();
+            }
+            self.write_data(out)?;
+        }
+        Ok(())
+    }
+
+    /// 把一块 LVGL 字节缓冲画到以 `(x, y)` 为左上角的 `w × h` 区域。
+    ///
+    /// `data` 是 RGB565 小端字节流（LVGL 的内存布局），每行 `stride` 字节，
+    /// 只有前 `w * 2` 字节是有效像素；本方法负责逐行裁剪并交换成面板要的
+    /// 高字节在前顺序。坐标同样走 [`Self::clip_rect`]；若 `data` 不足以
+    /// 凑满 `h` 个完整行，只画能凑满的整行并打一条 warning
+    /// （`draw_bytes: short pixel buffer`）。
+    ///
+    /// # Errors
+    ///
+    /// 设置显示窗口或 SPI 传输失败时返回 [`spi::Error`]。
+    pub fn draw_bytes(
+        &mut self,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+        data: &[u8],
+        stride: usize,
+    ) -> Result<(), spi::Error> {
+        let Some((x, y, w, h)) = Self::clip_rect(x, y, w, h) else {
+            return Ok(());
+        };
+
+        // 源数据可能不足 h 行（调用方算错面积或 stride）：按实际完整行数画，
+        // 并报一次 warning。LVGL 正常刷新路径不应触发。
+        let w_usize = w as usize;
+
+        // stride 是一整行的字节数，必须能容下裁剪后的 w
+        if stride < w_usize * 2 {
+            warn!("draw_bytes: stride {stride} < row bytes {}", w_usize * 2);
+            return Ok(());
+        }
+
+        if stride == 0 {
+            return Ok(());
+        }
+
+        // 内存里凑得出几整行
+        let rows = data.len() / stride;
+        if rows < h as usize {
+            warn!(
+                "draw_bytes: short pixel buffer, area {}x{}, got {} bytes (stride {}, {} complete rows), drawing {} rows",
+                w,
+                h,
+                data.len(),
+                stride,
+                rows,
+                rows
+            );
+        }
+
+        let h = h.min(rows as u16);
+        if h == 0 {
+            return Ok(());
+        }
+
+        self.set_window(x, y, x + w - 1, y + h - 1)?;
+        self.write_cmd(0x2C)?;
+
+        let mut buf: [u8; _] = [0u8; WIDTH as usize * 2];
+        for row in data.chunks_exact(stride).take(h as usize) {
+            let src = &row[..w_usize * 2];
+            let out = &mut buf[..w_usize * 2];
+            for (dst, pair) in out
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(src.as_chunks::<2>().0)
+            {
+                *dst = [pair[1], pair[0]]; // 小端 → 大端
             }
             self.write_data(out)?;
         }
