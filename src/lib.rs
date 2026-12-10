@@ -7,6 +7,7 @@
 //!
 //! - [`backlight`]：GPIO46 背光（8050 低边开关，高电平点亮）
 //! - [`display`]：JD9853 SPI 屏驱动（172×320，RGB565）
+//! - [`touch`]：AXS5106L 触摸（I2C 0x63，SDA 42 / SCL 41 / RST 48）
 //!
 //! # 硬件事实
 //!
@@ -19,3 +20,4 @@
 
 pub mod backlight;
 pub mod display;
+pub mod touch;

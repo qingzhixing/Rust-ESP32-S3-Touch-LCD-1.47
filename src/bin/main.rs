@@ -14,12 +14,14 @@ use embedded_graphics::text::Text;
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::gpio::{Level, Output, OutputConfig};
+use esp_hal::i2c::master::{Config, I2c};
 use esp_hal::main;
 use esp_hal::spi::master::Spi;
 use esp_hal::time::Rate;
 use esp32_s3_touch_lcd::backlight::Backlight;
 use esp32_s3_touch_lcd::display::Jd9853;
 use esp32_s3_touch_lcd::display::rgb565::{self, BLACK};
+use esp32_s3_touch_lcd::touch::axs5106l_chip;
 use log::info;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
@@ -92,6 +94,16 @@ fn main() -> ! {
         .draw(&mut lcd)
         .expect("text");
     info!("Embedded Graphics Text drawn.");
+
+    let i2c = I2c::new(peripherals.I2C0, Config::default())
+        .expect("I2C0 init")
+        .with_sda(peripherals.GPIO42)
+        .with_scl(peripherals.GPIO41);
+
+    let touch_rst = Output::new(peripherals.GPIO48, Level::Low, OutputConfig::default());
+    let mut touch = axs5106l_chip::Axs5106l::new(i2c, touch_rst);
+    touch.reset();
+    info!("touch id = {:#04X}", touch.read_id().expect("touch id"));
 
     loop {
         core::hint::spin_loop();
