@@ -80,4 +80,29 @@ impl<'d> Axs5106l<'d> {
     pub fn read_raw(&mut self, buf: &mut [u8; 14]) -> Result<(), Error> {
         self.read_reg(REG_TOUCH, buf)
     }
+
+    /// 读一个触摸点；没按下时返回 `None`。
+    ///
+    /// 返回的是**面板原生坐标**（竖屏口径，宽 172、高 320），上屏前由应用层
+    /// `map_to_screen` 交换两轴。判断“有没有按”只看点数位（`buf[1] & 0x0F`）：
+    /// 抬手后坐标字节仍保留上一次的值，拿坐标判按下会把残留读数当成持续触摸。
+    ///
+    /// 本面板实测只上报 1 个点（第 1 个点槽恒为 `0xFF`），多一点时只用第 0 个。
+    ///
+    /// # Errors
+    ///
+    /// I2C 传输失败时返回 [`Error`]。
+    pub fn read_point(&mut self) -> Result<Option<(u16, u16)>, Error> {
+        let mut buf = [0u8; 14];
+        self.read_raw(&mut buf)?;
+
+        // 未按下
+        if buf[1] & 0x0F == 0 {
+            return Ok(None);
+        }
+
+        let x = (u16::from(buf[2] & 0x0F) << 8) | u16::from(buf[3]);
+        let y = (u16::from(buf[4] & 0x0F) << 8) | u16::from(buf[5]);
+        Ok(Some((x, y)))
+    }
 }
