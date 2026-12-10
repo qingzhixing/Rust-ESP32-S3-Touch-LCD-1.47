@@ -24,3 +24,7 @@ CC_xtensa_esp32s3_none_elf = "xtensa-esp32s3-elf-gcc"
 CFLAGS_xtensa_esp32s3_none_elf = "-mlongcalls"
 BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf = "-IC:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp-elf/xtensa-esp-elf/include"
 DEP_LV_CONFIG_PATH = { value = "lvgl_conf", relative = true }
+# C 编译器（xtensa gcc / cc-rs）需要可写临时目录；系统 Temp 在本机不可写时
+# 会报 "Cannot create temporary file ... Permission denied"（rust-analyzer 也会因此失效）。
+TMP = { value = "target", relative = true, force = true }
+TEMP = { value = "target", relative = true, force = true }
