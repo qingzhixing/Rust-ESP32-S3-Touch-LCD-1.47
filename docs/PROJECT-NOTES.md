@@ -128,6 +128,7 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 6. **MSYS 没有 unzip**，用捆绑 Python：`C:/Users/qingzhixing/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe -m zipfile -e`。
 7. **MSYS 下 curl `-o /dev/null` 会生成名为 `CON` 的实体文件**（Windows 保留设备名，删不掉，需 PowerShell `\\?\` 前缀删除）。
 8. **PDF 解析不能用来断言电路连通性**（见 §2 背光）。判断硬件行为以官方 C 代码/原理图目视为准。
+9. **`git push` 卡住不报错**（2026-12-10 实测）：直连 `github.com:22` 会 TCP 超时，Git 只挂着不输出（同一条 `ssh -T` 几分钟前还能成功，属线路抽风）。修法：`~/.ssh/config` 给 `github.com` 加一行 `ProxyCommand C:/PROGRA~1/Git/mingw64/bin/connect.exe -H 127.0.0.1:7890 %h %p` —— `connect.exe` 是 Git for Windows 自带的 HTTP CONNECT 小工具，8.3 短名用来避开路径空格，`-H` 表示走 HTTP 代理（Clash 默认 7890）。代理没开时 push 会立刻 `Connection refused` 而不是卡两分钟。已写入本机 `~/.ssh/config`。
 
 ## 7. 驱动知识摘要（详见 `docs/HARDWARE-NOTES.md`）
 
