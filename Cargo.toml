@@ -23,6 +23,7 @@ esp-backtrace = { version = "0.20.0", features = [
 ] }
 esp-println = { version = "0.18.0", features = ["esp32s3", "log-04"] }
 embedded-graphics = "0.8" #  2D graphics library
+lvgl-rust = { version = "0.3", features = ["color_depth_16"] } # LVGL Rust bindings
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
 [profile.dev]
