@@ -13,6 +13,7 @@ use esp_hal::delay::Delay;
 use esp_hal::gpio::Output;
 use esp_hal::spi::master::Spi;
 use esp_hal::{Blocking, spi};
+use log::warn;
 
 use super::Rgb565;
 
@@ -303,5 +304,68 @@ impl<'d> Jd9853<'d> {
     /// SPI 传输失败时返回 [`spi::Error`]。
     pub fn set_madctl(&mut self, value: u8) -> Result<(), spi::Error> {
         self.write_cmd_data(0x36, &[value])
+    }
+
+    /// 把一块 RGB565 位图贴到以 `(x, y)` 为左上角的 `w × h` 矩形里。
+    ///
+    /// `colors` 按行优先排列，长度应为 `w * h`。坐标同样走 [`Self::clip_rect`]；
+    /// 若 `colors` 不足 `h` 个完整行，只画能凑满的整行并打一条 warning
+    /// （`draw_bitmap: short pixel buffer`）——这是调用方算错面积或 stride 的征兆，
+    /// LVGL 正常刷新路径不该出现；行尾凑不满一行的剩余像素会被丢弃。
+    ///
+    /// 颜色按 RGB565 **大端两字节**写出（面板要 [高, 低]）；LVGL 内存里是小端，
+    /// 接入时要交换两个字节，别把色值直接当 `u16` 传进来。
+    ///
+    /// # Arguments
+    ///
+    /// * `x`, `y` — 矩形左上角，逻辑坐标
+    /// * `w`, `h` — 宽高（像素），可以超出屏幕，超出部分被裁掉
+    /// * `colors` — 行优先的 RGB565 像素
+    ///
+    /// # Errors
+    ///
+    /// SPI 传输失败时返回 [`spi::Error`]；此时矩形只被写了一部分。
+    pub fn draw_bitmap(
+        &mut self,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+        colors: &[u16],
+    ) -> Result<(), spi::Error> {
+        let Some((x, y, w, h)) = Self::clip_rect(x, y, w, h) else {
+            return Ok(());
+        };
+        // 源数据可能不足 h 行（调用方算错面积或 stride）：按实际完整行数画，
+        // 并报一次 warning。LVGL 正常刷新路径不应触发。
+        let w_usize = w as usize;
+        let rows = colors.len() / w_usize;
+        if rows < h as usize {
+            warn!(
+                "draw_bitmap: short pixel buffer, area {}x{}, got {} pixels ({} complete rows), drawing {} rows",
+                w,
+                h,
+                colors.len(),
+                rows,
+                rows
+            );
+        }
+        let h = h.min(rows as u16);
+        if h == 0 {
+            return Ok(());
+        }
+
+        self.set_window(x, y, x + w - 1, y + h - 1)?;
+        self.write_cmd(0x2C)?;
+
+        let mut buf = [0u8; WIDTH as usize * 2]; // WIDTH = 320 → 640 字节
+        for row in colors.chunks_exact(w_usize).take(h as usize) {
+            let out = &mut buf[..w_usize * 2];
+            for (px, &c) in out.as_chunks_mut::<2>().0.iter_mut().zip(row) {
+                *px = c.to_be_bytes();
+            }
+            self.write_data(out)?;
+        }
+        Ok(())
     }
 }
