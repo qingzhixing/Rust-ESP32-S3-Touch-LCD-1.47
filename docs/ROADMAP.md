@@ -180,7 +180,79 @@ e-g 默认的 `fill_solid` / `fill_contiguous` 都用 `draw_iter` 逐像素画�
 | 2 原始字节 | `read_raw(&mut [u8; 14])`，整包 `info!("{:02X?}", buf)` | 按下/抬起时 `data[1] & 0x0F` 在 0/1 跳变，坐标字节随手指变 |
 | 3 坐标上屏 | 解析 `(x, y)` + 轴映射 + 画十字                         | 屏幕上的十字跟手，四角都点得到                             |
 
-**判据要写清楚**：空闲时读 `0x01` 一定是全 `0x00`（点数 0、坐标 0），这**不代表芯片坏了**。所以“探活”只能靠 `0x08` 的 ID 或“不是全 `FF`”来判断，不能看 `0x01` 的数据内容。
+**判据要写清楚**：空闲时 `data[1] & 0x0F` 为 0，但**坐标字节不清零**（保留上次位置，上电初值也非零）——整包并不是全 `00`，这不代表芯片坏了。探活只能靠 `0x08` 的 ID 或“不是全 `FF`”；判断“有没有按”只看点数位，**别用“整包是否为 0”当判据**，否则台阶 3 会把残留坐标当成按住（2026-12-10 上板实测修正）。
+
+### 台阶 2 施工细则（教学版，2026-12-10 补）
+
+台阶 2 只做一件事：把寄存器 `0x01` 的 14 字节整包读出来，**原样打日志，不解析坐标**。下面是没碰过 I2C 也能照着走的版本。
+
+**1. 总线上到底发生了什么**
+
+I2C 只有两根线：SCL（主机出时钟）和 SDA（双方共用的数据线，空闲靠上拉拉高）。每条报文以 START 开始、STOP 结束；每 8 bit 数据后跟 1 bit ACK，从机把 SDA 拉低表示“收到了”。
+
+**器件地址和“寄存器”是两件事**：`0x63` 回答“总线上叫谁”，寄存器号回答“问它哪个内部指针”。真实线路上地址要左移一位再拼读写位：写 = `0x63 << 1` = `0xC6`，读 = `0xC7`；但 esp-hal 的 `I2c::write/read` 收的是**7 位地址**，移位由外设硬件做，所以代码里始终写 `0x63`，**不要自己左移**。
+
+读一次触摸报文 = 两个独立事务（中间有 STOP，不是 repeated START，与官方 C 驱动一致）：
+
+| # | 方向 | 线路上（省略 ACK 位） | 作用 |
+| --- | --- | --- | --- |
+| 1 | 写 | `C6` `01` `STOP` | 告诉芯片：下一个要读的指针是 `0x01` |
+| 2 | 读 | `C7` + 14 字节 + `STOP` | 从 `0x01` 起连续吐 14 字节，指针自增 |
+
+`read_reg(0x01, buf)` 里那两行 `write` / `read` 在线上干的就是这张表。
+
+**2. 驱动侧（`src/touch/axs5106l_chip.rs`，约 4 行）**
+
+```rust
+const REG_TOUCH: u8 = 0x01;
+
+/// 读 14 字节原始报文，不做解析。布局见 `docs/HARDWARE-NOTES.md` §4。
+///
+/// # Errors
+///
+/// I2C 传输失败时返回 [`Error`]。
+pub fn read_raw(&mut self, buf: &mut [u8; 14]) -> Result<(), Error> {
+    self.read_reg(REG_TOUCH, buf) // 定长数组自动退化成 &mut [u8]
+}
+```
+
+用 `&mut [u8; 14]` 而不是 `&mut [u8]`：长度写死在签名里，传 13 字节会直接编译不过。
+
+**3. 应用侧（`src/bin/main.rs`，约 8 行）**
+
+新增两个 import：`use esp_hal::delay::Delay;`；若用 `warn!` 则 `use log::{info, warn};`。
+
+```rust
+let delay = Delay::new(); // 循环外构造一次，别每轮 new
+let mut raw = [0u8; 14]; // 循环外分配一次
+
+loop {
+    match touch.read_raw(&mut raw) {
+        Ok(()) => info!("raw={:02X?} pts={}", raw, raw[1] & 0x0F),
+        Err(e) => warn!("touch read failed: {:?}", e), // 循环里绝不 panic
+    }
+    delay.delay_millis(100);
+}
+```
+
+`&mut raw` 是可变借用、`info!` 里是只读借用，两次借用先后发生、不重叠，借用检查器不会拦。
+
+**4. 上板判读**
+
+| 动作 | 期望 |
+| --- | --- |
+| 不碰屏 | `pts=0`；坐标字节残留上次值，整包**不是**全 `00` |
+| 单指按住 | `pts=1`，第 2～7 字节随手指位置变化 |
+| 抬起 | 回到 `pts=0` |
+| 双指 | 实测仍 `pts=1`：第 2 点槽恒 `FF`，本面板只上报单点（见 `docs/HARDWARE-NOTES.md` §4） |
+
+| 异常现象 | 含义 / 先查什么 |
+| --- | --- |
+| 全 `FF` 或 `AcknowledgeCheckFailed` | 从机没应答：地址左移了？接线？没复位？上拉？ |
+| 一直全 `00`（按下也不变） | 有应答但没数据：复位后等待太短，或指针写到了别的寄存器 |
+| `pts` 出现 16 之类的大数 | 忘了 `& 0x0F` |
+
+> 与上面「交付 API」的建议签名相比，当前实现是 `reset(&mut self)`（无 `delay` 参数）、`read_id -> u8`；**以 `src/` 为准**，台阶 2 不要去改这两个签名。
 
 **交付 API**（建议形状，实现自己写）
 
@@ -208,7 +280,7 @@ impl<'d> Axs5106l<'d> {
 - 地址填 7 位值 `0x63`，别左移成 `0xC6`。
 - 必须一次读满 14 字节；拆成两段读，寄存器指针可能被下一段覆盖。
 - `0x08` 和 `0x01` 都是“先写寄存器地址、再读”，别只发读。
-- 全 `FF` = 从机没应答（地址/接线/没复位）；全 `00` = 有应答但暂无数据。
+- 全 `FF` = 从机没应答（地址/接线/没复位）；全 `00` = 有应答但暂无数据。注意空闲常态**不是**全 `00`：点数位为 0、坐标字节残留上次值，别拿整包是否为 0 当判据。
 - 触摸报的是**面板原生坐标**（竖屏 172×320），屏现在是横屏 320×172，需要 swap + mirror；具体哪一组**先打印四角原始值再定**，别照抄官方 bsp 的 flag（它的旋转定义和我们的 `MADCTL = 0x28` 不是同一套）。
 - 复位后要等芯片起来再读：官方只等 10 ms，我们按 50 ms 留余量。
 - I2C 上拉在板上（R8/R9，10K），不用外接。
@@ -220,6 +292,108 @@ impl<'d> Axs5106l<'d> {
 3. 按下时 `data[1] & 0x0F == 1`，抬起回到 0。
 4. 手指在屏上划一条直线，`(x, y)` 单调变化且无跳变。
 5. 四角标定后，屏上十字与手指位置一致（±5 px 内可接受）。
+
+### 台阶 3 施工细则（教学版，2026-12-10 补）
+
+台阶 3 只做一件事：把 14 字节解析成一个点，映射到 320×172 横屏坐标，屏幕上一个十字跟手。
+
+`main.rs` 里已经 `use` 了 `Jd9853` 和 `rgb565::{self, BLACK}`，再补 `WIDTH`、`HEIGHT` 两个常量就够；`read_point` 写在 `axs5106l_chip.rs` 里，和 `read_raw` 并排。
+
+**1. 驱动侧：`read_point` 返回 `Option`**
+
+```rust
+pub fn read_point(&mut self) -> Result<Option<(u16, u16)>, Error> {
+    let mut buf = [0u8; 14];
+    self.read_reg(REG_TOUCH, &mut buf)?;
+
+    if buf[1] & 0x0F == 0 {
+        return Ok(None); // 没按：buf[2..6] 这时仍是上次的坐标，必须靠点数位判
+    }
+
+    let x = (u16::from(buf[2] & 0x0F) << 8) | u16::from(buf[3]);
+    let y = (u16::from(buf[4] & 0x0F) << 8) | u16::from(buf[5]);
+    Ok(Some((x, y)))
+}
+```
+
+为什么用 `Option` 而不是返回 `(0, 0)`：没按、和“按在左上角”是两回事。类型上分开，调用方就不可能把“没按”当成一次点击；`None` 还顺带告诉你该擦掉上一帧的十字。
+
+**2. 轴映射：先量，再定符号**
+
+面板原生坐标是竖屏口径（宽 172、高 320），横屏时轴被交换。屏现在用 `MADCTL = 0x28`（带 MV），所以屏上 `sx` 只能来自 `raw_y`、`sy` 只能来自 `raw_x` —— **但取不取反要先测**。四个角各按一次，把读数填进这张表：
+
+| 手指落点（期望屏坐标） | 实测 `(raw_x, raw_y)` |
+| --- | --- |
+| 左上 `(10, 10)` | |
+| 右上 `(310, 10)` | |
+| 左下 `(10, 162)` | |
+| 右下 `(310, 162)` | |
+
+左上角若读到接近 `(0, 0)`，说明不用取反；若读到接近 `(171, 0)` 或 `(0, 319)`，就分别给 `sx` 或 `sy` 补 `- 1 -`。写成一个纯函数，方便以后改方向：
+
+```rust
+const PANEL_W: u16 = 172; // 面板竖屏宽 = raw_x 的上限
+const PANEL_H: u16 = 320; // 面板竖屏高 = raw_y 的上限
+
+fn map_to_screen(raw_x: u16, raw_y: u16) -> (u16, u16) {
+    // 先按“交换 + 取反”猜一组，四角标定后再改
+    let sx = (PANEL_H - 1).saturating_sub(raw_y);
+    let sy = raw_x;
+    (sx.min(WIDTH - 1), sy.min(HEIGHT - 1)) // 驱动不裁剪，应用层兜底
+}
+```
+
+**3. 画十字**
+
+驱动只有 `fill_rect`，没有画点。十字 = 两条 1 px 线，13 px 长：
+
+```rust
+fn draw_cross(lcd: &mut Jd9853<'_>, x: u16, y: u16, color: Rgb565) -> Result<(), spi::Error> {
+    lcd.fill_rect(x.saturating_sub(6), y, 13, 1, color)?;
+    lcd.fill_rect(x, y.saturating_sub(6), 1, 13, color)?;
+    Ok(())
+}
+```
+
+擦上一帧：用 `BLACK` 在同一位置再画一次即可（两次小窗口，比整屏 `fill` 快，也不闪）。整屏刷会闪，留到 M6 再说。
+
+**4. 主循环**
+
+```rust
+let mut last: Option<(u16, u16)> = None;
+
+loop {
+    match touch.read_point() {
+        Ok(Some((rx, ry))) => {
+            let (sx, sy) = map_to_screen(rx, ry);
+            if let Some((px, py)) = last {
+                draw_cross(&mut lcd, px, py, BLACK).expect("erase");
+            }
+            draw_cross(&mut lcd, sx, sy, rgb565::WHITE).expect("cross");
+            last = Some((sx, sy));
+        }
+        Ok(None) => {
+            if let Some((px, py)) = last.take() {
+                draw_cross(&mut lcd, px, py, BLACK).expect("erase");
+            }
+        }
+        Err(e) => warn!("touch read failed: {:?}", e),
+    }
+    delay.delay_millis(20);
+}
+```
+
+`read_raw` 建议留着当排障口（两者并存不冲突）；`pts` 恒为 0 时打一包原始字节，比盯着空屏猜快。
+
+**5. 上板判读**
+
+| 现象 | 先查什么 |
+| --- | --- |
+| 日志有坐标，屏上没十字 | 映射后没 clamp，`fill_rect` 的窗口越界被跳过 |
+| 十字左右/上下反 | 四角表里 `sx`/`sy` 的取反选错，改 `map_to_screen` |
+| 抬起后十字不消失 | `last.take()` 之后没擦，或擦除颜色不是 `BLACK` |
+| 十字比手指慢半拍 | 轮询 20 ms 还嫌慢就降到 10 ms；M6 再上 INT 引脚 |
+| 偶尔坐标 172 / 320 | 边界值，`min` 兜住即可 |
 
 ---
 
