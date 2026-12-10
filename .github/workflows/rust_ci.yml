@@ -36,6 +36,8 @@ jobs:
           default: true
           buildtargets: esp32s3
           ldproxy: false
+          # 钉死版本：与本地 esp toolchain 一致，否则新版 clippy 会单方面把 CI 变红
+          version: "1.97.0.0"
       - name: Enable caching
         uses: Swatinem/rust-cache@v2
       - name: Run command
