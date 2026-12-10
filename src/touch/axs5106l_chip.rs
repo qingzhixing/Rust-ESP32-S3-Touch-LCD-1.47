@@ -21,6 +21,7 @@ pub struct Axs5106l<'d> {
 
 const ADDR: u8 = 0x63; // 7 位地址，右对齐
 const REG_ID: u8 = 0x08;
+const REG_TOUCH: u8 = 0x01;
 
 impl<'d> Axs5106l<'d> {
     /// 用 I2C 主机与复位脚构造驱动。
@@ -69,5 +70,14 @@ impl<'d> Axs5106l<'d> {
         let mut buf = [0u8; 1];
         self.read_reg(REG_ID, &mut buf)?;
         Ok(buf[0])
+    }
+
+    /// 读 14 字节原始报文，不做解析。报文布局见 `docs/HARDWARE-NOTES.md` §4。
+    ///
+    /// # Errors
+    ///
+    /// I2C 传输失败时返回 [`Error`]。
+    pub fn read_raw(&mut self, buf: &mut [u8; 14]) -> Result<(), Error> {
+        self.read_reg(REG_TOUCH, buf)
     }
 }

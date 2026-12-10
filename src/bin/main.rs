@@ -13,6 +13,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
+use esp_hal::delay::Delay;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::i2c::master::{Config, I2c};
 use esp_hal::main;
@@ -22,7 +23,7 @@ use esp32_s3_touch_lcd::backlight::Backlight;
 use esp32_s3_touch_lcd::display::Jd9853;
 use esp32_s3_touch_lcd::display::rgb565::{self, BLACK};
 use esp32_s3_touch_lcd::touch::axs5106l_chip;
-use log::info;
+use log::{info, warn};
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
@@ -103,10 +104,17 @@ fn main() -> ! {
     let touch_rst = Output::new(peripherals.GPIO48, Level::Low, OutputConfig::default());
     let mut touch = axs5106l_chip::Axs5106l::new(i2c, touch_rst);
     touch.reset();
-    info!("touch id = {:#04X}", touch.read_id().expect("touch id"));
+    info!("Touch ID = {:#04X}", touch.read_id().expect("touch id"));
+
+    let delay = Delay::new();
+    let mut raw = [0u8; 14];
 
     loop {
-        core::hint::spin_loop();
+        match touch.read_raw(&mut raw) {
+            Ok(()) => info!("raw = {:02X?} pts = {}", raw, raw[1] & 0x0F),
+            Err(e) => warn!("touch read failed: {:?}", e),
+        }
+        delay.delay_millis(100);
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.2.2/examples
