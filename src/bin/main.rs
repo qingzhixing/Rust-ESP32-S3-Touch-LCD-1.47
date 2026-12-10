@@ -21,7 +21,7 @@ use esp_hal::time::Rate;
 use esp_hal::{main, spi};
 use esp32_s3_touch_lcd::backlight::Backlight;
 use esp32_s3_touch_lcd::display::rgb565::{self, BLACK};
-use esp32_s3_touch_lcd::display::{self, Jd9853, Rgb565};
+use esp32_s3_touch_lcd::display::{Jd9853, Rgb565};
 use esp32_s3_touch_lcd::touch::axs5106l_chip;
 use log::{info, warn};
 
@@ -119,11 +119,8 @@ fn main() -> ! {
                 draw_cross(&mut lcd, sx, sy, rgb565::WHITE).expect("cross");
                 last_touch = Some((sx, sy));
             }
-            Ok(None) => {
-                // if let Some((px, py)) = last_touch.take() {
-                //     draw_cross(&mut lcd, px, py, BLACK).expect("erase");
-                // }
-            }
+            // 抬起后不擦十字：保留最后落点，台阶 4 的读数条也要靠它显示。
+            Ok(None) => {}
             Err(e) => warn!("touch read failed: {:?}", e),
         }
         delay.delay_millis(20);
@@ -138,8 +135,12 @@ fn draw_cross(lcd: &mut Jd9853<'_>, x: u16, y: u16, color: Rgb565) -> Result<(),
     Ok(())
 }
 
+/// 面板原生（竖屏）坐标 → 屏上（横屏）坐标。
+///
+/// 横屏 `MADCTL = 0x28` 带 MV 位，两轴被交换；实测都不取反、不缩放。
+/// 越界不在这里处理，驱动会按裁剪丢掉屏外部分。
 fn map_to_screen(raw_x: u16, raw_y: u16) -> (u16, u16) {
     let sx = raw_y; // 屏横轴 ← 触摸竖轴
     let sy = raw_x; // 屏纵轴 ← 触摸横轴
-    (sx.min(display::WIDTH - 1), sy.min(display::HEIGHT - 1))
+    (sx, sy)
 }
