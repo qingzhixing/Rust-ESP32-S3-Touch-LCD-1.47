@@ -1,12 +1,14 @@
 name: Continuous Integration
 
+# 单人项目：只在 main 上跑一遍顺序检查，文档改动跳过。
+# 需要时可在 Actions 页面手动触发（workflow_dispatch）。
 on:
   push:
     branches:
       - main
     paths-ignore:
-      - "**/README.md"
-  pull_request:
+      - "**/*.md"
+      - "docs/**"
   workflow_dispatch:
 
 env:
@@ -17,16 +19,6 @@ jobs:
   rust-checks:
     name: Rust Checks
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        action:
-          - command: build
-            args: --release
-          - command: fmt
-            args: --all -- --check
-          - command: clippy
-            args: --all-features --workspace -- -D warnings
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -40,7 +32,7 @@ jobs:
           version: "1.97.0.0"
       - name: Enable caching
         uses: Swatinem/rust-cache@v2
-      - name: Run command
+      - name: Locate Xtensa C headers for bindgen
         run: |
           # bindgen (lvgl-rust-sys) needs the Xtensa C library headers. Their path is
           # machine specific, so it is not committed; ask the compiler where they are
@@ -57,5 +49,10 @@ jobs:
             echo "no Xtensa C headers found next to xtensa-esp32s3-elf-gcc" >&2
             exit 1
           fi
-          export BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf="$ARGS"
-          cargo ${{ matrix.action.command }} ${{ matrix.action.args }}
+          echo "BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf=$ARGS" >> "$GITHUB_ENV"
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --all-features --workspace -- -D warnings
+      - name: Build
+        run: cargo build --release
