@@ -41,4 +41,10 @@ jobs:
       - name: Enable caching
         uses: Swatinem/rust-cache@v2
       - name: Run command
-        run: cargo ${{ matrix.action.command }} ${{ matrix.action.args }}
+        run: |
+          # bindgen (lvgl-rust-sys) needs the Xtensa C library headers; the path is
+          # machine specific so it is not in .cargo/config.toml. Derive it here.
+          XTENSA_INC="$(xtensa-esp32s3-elf-gcc -print-sysroot)/xtensa-esp-elf/include"
+          echo "bindgen include: $XTENSA_INC"
+          export BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf="-I$XTENSA_INC"
+          cargo ${{ matrix.action.command }} ${{ matrix.action.args }}
