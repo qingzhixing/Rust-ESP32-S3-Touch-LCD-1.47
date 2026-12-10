@@ -142,12 +142,15 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 - **反色**：官方 demo 初始化末尾调 `esp_lcd_panel_invert_color(panel, true)`，即发 `0x21` INVON；**但实测本板不发 `0x21` 白色也正常**（T3 已验证），所以当前代码不需要它。
 - **可视窗口（2026-12-08 已实测）**：面板内部**不**做 34 偏移，Rust 侧必须自己加 —— `X_OFFSET = 34`，在 `set_window` 内对 x0/x1 相加，调用方传逻辑坐标 0..171；用 0 会整体错位。四色整屏填满，验证通过。
 - `0x2C` 之后地址自动自增；**整帧只发一次 `0x2C`**，中途重发会把地址复位到窗口起点，画面会重复。
+- `fill_rect` 的越界按**裁剪**处理（私有 `clip_rect`）：只画屏内那部分，整块在屏外则一个像素不写。调用方不必自己 clamp，代价是贴边图形会被切掉一截。
 
 ### AXS5106L
 
 - I2C 写寄存器 `0x01`（1 字节），随后读 **14 字节**。
 - `points = data[1] & 0x0F`（最多 2 点）；第 i 点：`y = ((data[4+6i] & 0x0F) << 8) | data[5+6i]`，`x = ((data[2+6i] & 0x0F) << 8) | data[3+6i]`。
-- 初始化函数为空（`return ESP_OK`），只需复位；INT 配置为输入。
+- 初始化函数为空（`return ESP_OK`），只需复位；INT 配置为输入。写侧没有配置命令，协议上的 2 个点槽不受软件控制。
+- **实测（2026-12-10）**：本面板只上报 1 点（第 1 个点槽恒 `FF`）；抬手后坐标字节保留上一次的值，判“有没有按”只能看 `data[1] & 0x0F`；字节 6、7 恒 `40 10`，含义未定。
+- 原生坐标是竖屏口径（宽 172、高 320），横屏（`MADCTL=0x28`）下映射为 `sx = raw_y`、`sy = raw_x`，两轴都不取反、不缩放。
 
 ## 8. 下一步计划（里程碑）
 
@@ -155,7 +158,7 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 2. ~~最小 init（T2）~~（已完成：reset → 0x11 → 120ms → 0x3A=0x55 → 0x29，真板点亮）。
 3. ~~T3 整屏纯色~~（已完成：偏移 34 实测成立、`0x36` 修好 BGR、白/红/绿/蓝整屏验证通过）。方向已定横屏 `0x28`。**下一步 M4 文字渲染**，见 `docs/ROADMAP.md`。
 4. 完整初始化表（照抄 `docs/HARDWARE-NOTES.md` §3），再做一帧刷新测速、DMA / 双缓冲。
-5. 触摸读点 → LVGL。
+5. ~~触摸读点~~（已完成台阶 1–3：复位探活 → 读 14 字节报文 → `read_point` + 轴映射 + 屏上十字，`sx = raw_y`、`sy = raw_x` 都不取反）。剩台阶 4（屏上读数条，选做，见 `docs/ROADMAP.md`），然后 M6 按钮联动。
 
 待决问题：
 
