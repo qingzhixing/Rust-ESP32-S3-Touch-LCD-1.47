@@ -3,7 +3,7 @@
 > 这份文档是给**下一个会话的 AI**（以及未来的自己）看的：项目当前状态、已定决策、踩过的坑、下一步计划。
 > 新的对话开始时，先读这份和 `AGENTS.md`，再读 `docs/HARDWARE-NOTES.md`（驱动参数），基本就能接上。
 
-最后更新：2026-12-08
+最后更新：2026-12-14
 
 ## 1. 项目目标与协作约定
 
@@ -137,6 +137,11 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 11. **`Inherited flag "-fstack-protector-all" is not supported by the currently used CC` 警告**：来自 `.cargo/config.toml` 的 `-Z stack-protector=all`，是 cc-rs 对 C 编译器家族探测时的提示，不影响编译结果，可忽略。
 12. **Linux 上编 LVGL 报 `inttypes.h file not found` / `/usr/include/stdint.h:26: fatal error: 'bits/libc-header-start.h' file not found`**（2026-12-10 实测）：`lvgl-rust-sys` 的 `clang_args()`（`build/main.rs:190-215`）只给 bindgen 传 LVGL 自己的 `-I`，clang 的 libc 头全靠 `BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf` 提供。这条曾把 Windows 绝对路径提交进 `.cargo/config.toml`，ubuntu runner 上没有该路径 → clang 退到宿主机 `/usr/include`（glibc 的 `stdint.h` 又要 `x86_64-linux-gnu/bits/`，clang 不搜）→ 报错并让 `build --release` 与 clippy 两个 job 同时红（fmt 仍绿）。修法见 §5：变量放用户级 cargo 配置（云端 CI 已移除，此坑仍适用于任何 Linux/他机构建环境）。附带结论：`-ffreestanding` 不能救 —— clang 自带的 `inttypes.h` 是 `include_next` 包装，没有 newlib 头照样找不到（实测 panic 在 `main.rs:281`）。
 13. **云端 CI 已移除**（2026-12-10 决定）：Linux runner 与 Windows 本机工具链布局不同，适配成本高且维护体验差；`.github/workflows/rust_ci.yml` 已删，`bash scripts/check.sh` 是唯一门禁。需要历史版本时 `git log -- .github` 找回。
+14. **LVGL 的 C 库“反复重编”、开发时像卡死**（2026-12-14 实测）：冷编译 LVGL 9.6 要编 **484 个 `.c`**，实测约 2.5–3 分钟（17:19→17:22）。热状态却极快 —— 同一 shell 连续实测：`cargo check` 2 s、`cargo clippy --all-features --workspace -- -D warnings` 4 s、`cargo build` 7 s，且 `.o` 与 `liblvgl.a` 的 mtime 全程不动（`13f97ec6c4f94e8d-lv_vg_lite_utils.o` 停在 17:28:31，`liblvgl.a` 停在 17:31:09）。`build` / `check` / `clippy` 三种命令**共用**同一个 `lvgl-rust-sys` 构建脚本指纹，互相切换不会重编。
+    - 真正的坑是**冷编译被打断**：rust-analyzer 每次保存或切文件都会发起新的 `cargo check` 并**杀掉**上一个 cargo；cargo 被杀则构建脚本指纹不算成功，下一轮从头再编 484 个 `.c`。于是只要在 3 分钟内动一次文件，就永远在"从头再来"，观感就是"改一行就在编译"。
+    - 次要加重因素：同时开着两个 rust-analyzer 进程（多开一个 VS Code 窗口）会互相抢 target 构建锁（日志里的 `Blocking waiting for file lock on build directory`）。
+    - 对策：① 冷编译那两三分钟别保存文件，让它完整跑完一轮（之后每次保存只花 2 秒）；② 只留一个 VS Code 窗口，必要时 `Rust Analyzer: Restart Server`；③ 想彻底不受打断，在**用户设置**（不要写进仓库的 `.vscode/settings.json`）关掉 `"rust-analyzer.checkOnSave": false`，编辑器内改用手动 `cargo check`。
+    - 真正会触发冷编译的只有：改 `.cargo/config.toml`、`lvgl_conf/lv_conf.h`、`Cargo.toml` 的依赖，或 `cargo clean` —— 都是一次性成本。想再缩短冷编译，就裁 `lv_conf.h`（关掉用不到的 widget/module，484 个 `.c` 能降到一两百个）。
 
 ## 7. 驱动知识摘要（详见 `docs/HARDWARE-NOTES.md`）
 
