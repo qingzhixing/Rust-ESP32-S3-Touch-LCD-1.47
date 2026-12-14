@@ -92,3 +92,15 @@
   - **越界该在驱动裁，不在应用 clamp**：`debug_assert` 在 release 被编译掉，越界写进 GRAM 不可见区会花屏；裁剪是唯一安全网，代价是贴边图形被切。
 - 卡住：一开始把“点数”和“坐标”混着看，看到抬手后还有坐标就以为驱动读错了。另外公开方法漏了 `///` 和 `# Errors`，门禁直接红在 `deny(missing_docs)` 与 `missing_errors_doc`——库代码里文档就是编译的一部分。
 - 下一步：台阶 4（屏上读数条）已决定跳过，转 M7 的 LVGL 接入；先做“能不能编译过”的可行性验证。
+
+## 2026-12-14 · M7 台阶 0–1：LVGL 接进来，屏先变纯色
+
+- 做了什么：`Cargo.toml` 加 `lvgl-rust 0.3`（LVGL 9.6）+ `color_depth_16`；拷 `lv_conf.h` 到 `lvgl_conf/`，用 `.cargo/config.toml` 的 `[env]` 喂齐 `CC_`/`CFLAGS_`/`DEP_LV_CONFIG_PATH`/`TMP`；台阶 1 给 `Jd9853` 加 `draw_bitmap` 与 `draw_bytes`，`Screen` 实现 `Flush`，`Display::create(320, 172, DrawBuffers::single(&DRAW_BUF), RenderMode::Partial)`，上板整屏 `0xFF00FF`。
+- 学到：
+  - **`lv_init` 不是直接调的**：`lvgl-rust` 把初始化包成 `init(&mut guard) -> Session`，`guard` 必须是 `unsafe impl LvglAccess` 的独占令牌（单核 ZST 就够）；`main -> !` 里用 `match ... { Ok(x) => x, Err(_) => panic!() }`，`?` 用不了。
+  - **C 依赖的构建门槛是一条链**：`cc` 要目标编译器、`bindgen` 要 libclang 加目标 libc 头、LVGL 要 `lv_conf.h`；缺一个的报错都在 build script 里，看着像“编译器坏了”。
+  - **`FlushRequest::area()` 是闭区间**，宽高得 `x2 - x1 + 1`；`stride` 是内存里下一行的距离，不等于 `w * 2`，两者别混。
+  - **字节序**：LVGL 内存里 RGB565 是小端 `[低,高]`，面板要 `[高,低]` —— 不交换就是斜条纹，交换错就是红蓝反。
+  - **构建缓存靠“指纹跑完一次”**：冷编译 LVGL 要 2–3 分钟（484 个 `.c`），被打断就从头再来；跑完一次之后 `check`/`clippy`/`build` 全是秒级（PROJECT-NOTES §6 第 14 条）。
+- 卡住：`lvgl_rust::base::LvglAccess` 报 module private（正确路径是 crate 根 `lvgl_rust::LvglAccess`）；`#[panic_handler] function required`（bin 里缺 `use esp_backtrace as _;`）；`draw_bitmap` 的 `chunks_exact(w)` 只产完整行、源数据不足时窗口已按 h 行开，会留 GRAM 旧内容 —— 必须先用 `colors.len() / w` 裁 h 再 `set_window`。
+- 下一步：台阶 2 触摸 indev（`Read::read` + `IndevCell` + `Indev::create`），把 `map_to_screen` 接进 LVGL 的指针输入。

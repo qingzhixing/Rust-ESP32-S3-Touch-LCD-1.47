@@ -3,7 +3,7 @@
 > 给未来的自己 + 下一个接手的 AI。这份文档只回答三件事：**现在到哪了、下一步做什么、怎么算做完**。
 > 上游文档：[PROJECT-NOTES.md](PROJECT-NOTES.md)（状态/命令/踩坑）、[HARDWARE-NOTES.md](HARDWARE-NOTES.md)（JD9853 与 AXS5106L 参数）、[LEARNING-LOG.md](LEARNING-LOG.md)（学习记录）。
 
-最后更新：2026-12-10
+最后更新：2026-12-14
 
 ---
 
@@ -19,7 +19,7 @@
 | M4     | 文字渲染：embedded-graphics 适配层 | 已完成，5 项自测上板（2026-12-09）         |
 | M5     | 触摸：I2C + AXS5106L 读点          | 已完成台阶 1–3（2026-12-10），台阶 4 跳过           |
 | M6     | 交互整合：旋转、按钮、坐标映射     | 旋转已完成；按钮收进 M7（LVGL 控件提供）             |
-| M7     | 图形库 / LVGL 选型与接入           | 进行中：LVGL 9.6（`lvgl-rust`），台阶 0 可行性验证待做 |
+| M7     | 图形库 / LVGL 选型与接入           | 台阶 0–1 已完成（2026-12-14），台阶 2 触摸 indev 进行中 |
 | M8     | SD 卡与图片显示                    | 未开始                                     |
 | M9     | 性能与收尾：DMA、双缓冲、发布      | 未开始                                     |
 
@@ -466,42 +466,50 @@ fn clip_rect(x: u16, y: u16, w: u16, h: u16) -> Option<(u16, u16, u16, u16)> {
 **两条共同门槛（躲不开，先认下来）**：
 
 1. **要 C 编译器**：`lvgl-rust-sys` 默认开 `build-lvgl`，用 `cc` 交叉编译 LVGL 源码。Xtensa 目标要设 `CC_xtensa_esp32s3_none_elf=xtensa-esp32s3-elf-gcc`（`cc` 用 `CC_<target 下划线>` 读环境变量）。
-2. **要 libclang**：绑定由 `bindgen` 现场生成，构建脚本不传 `--target`（clang triple 由 Cargo target 推导）；clang 找不到目标头文件时用 `BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf` 补。本机 `clang` 目前不在 PATH 上，先装 LLVM。
+2. **要 libclang**：绑定由 `bindgen` 现场生成，构建脚本不传 `--target`（clang triple 由 Cargo target 推导）；clang 找不到目标头文件时用 `BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf` 补。本机不用另装 LLVM —— espup 工具链自带 `esp-clang`（`PATH` 与 `LIBCLANG_PATH` 见 `scripts/check.sh`，细节见 `docs/PROJECT-NOTES.md` §5）。
 
 **风险（先写在最前面）**：`lvgl-rust` 的 README 第 198 行明说 **Xtensa（ESP32 / ESP32-S3）不在 CI 里构建**，这条路没人替我们验证过。所以台阶 0 只做一件事：**证明能编译过去**，不写任何功能。
 
 **前置条件**：M2–M5 已完成（是的）。`alloc` **默认不需要**；PSRAM 也**不必**（draw buffer 172×40×2 ≈ 13.7 KB，ESP32-S3 的 512 KB SRAM 够）。只有全屏双缓冲或大图才考虑 PSRAM。
 
-### 台阶 0：可行性验证（1 小时，能过再往下写）
+### 台阶 0：可行性验证（已完成，2026-12-14）
 
-**目标**：`lvgl-rust-sys` 能在 `xtensa-esp32s3-none-elf` 上编译通过，`lv_init()` 上板不 panic。
+**结论**：`lvgl-rust-sys` 0.3.2（LVGL 9.6）在 `xtensa-esp32s3-none-elf` 上**编译通过、上板不 panic**。不需要另装 LLVM，用 espup 工具链自带的 `esp-clang` 即可。
 
-1. 装 LLVM（`winget install LLVM.LLVM`），确认 `clang --version` 可跑；把 LLVM 的 `bin` 加进 PATH。
-2. **拷一个空工程**去试，别在主线里试（用 `esp-generate` 再生成一份，或复制本工程后删掉业务代码）。
-3. `Cargo.toml` 加 `lvgl-rust = { version = "0.3", features = ["color_depth_16"] }`。
-4. `main` 里只留初始化 + 空循环（`lv_init()` 级别的调用），跑 `cargo build`。
-5. 过了就上板：串口能打出初始化前后的日志、不 panic。
+**落地的四件事**（细节见 `docs/PROJECT-NOTES.md` §5、§6 第 10/12/14 条）：
+
+1. `Cargo.toml`：`lvgl-rust = { version = "0.3", features = ["color_depth_16"] }` —— 真 `no_std`，不需要 alloc，也不需要 PSRAM。
+2. `lvgl_conf/lv_conf.h`：从 lvgl-rust 源码的 `conf/lv_conf.h` 原样拷贝；用 `.cargo/config.toml` 的 `[env] DEP_LV_CONFIG_PATH = { value = "lvgl_conf", relative = true }` 指过去（漏了会在 `build/main.rs:233` panic）。
+3. `.cargo/config.toml` 的 `[env]`：`CC_xtensa_esp32s3_none_elf=xtensa-esp32s3-elf-gcc`、`CFLAGS_xtensa_esp32s3_none_elf=-mlongcalls`、`TMP`/`TEMP` 用 `force = true` 指到 `target`。
+4. `BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf` **不进仓库**，写在本机用户级 `~/.cargo/config.toml`。
 
 | 现象 | 原因 / 处理 |
 | --- | --- |
-| `cc` 报找不到编译器 | 设 `CC_xtensa_esp32s3_none_elf`；先确认 `xtensa-esp32s3-elf-gcc --version` 能跑 |
-| bindgen 报 `'xtensa' is not a recognized target` | 用 `BINDGEN_EXTRA_CLANG_ARGS_...` 指到 esp-idf 的 clang 头文件，或换 Espressif 的 esp-clang |
-| 链接报 `__udivdi3` 之类重复/未定义 | `compiler_builtins` 冲突，多为 `build-std` 配置问题 |
-| 固件塞不进 flash | 先砍控件/字体/主题，见 `documentation/how-to-guides/reduce-the-footprint.md` |
+| `DEP_LV_CONFIG_PATH must point to a directory containing lv_conf.h` | `[env]` 没生效或目录名写错（§5） |
+| `Cannot create temporary file ... Permission denied` | gcc 写不进 `%TEMP%`，用 `force = true` 把 `TMP`/`TEMP` 指到 `target`（§6 第 10 条） |
+| bindgen 报 `inttypes.h file not found` | 缺 newlib 头路径（§6 第 12 条） |
+| 冷编译要 2–3 分钟（484 个 `.c`） | 正常；之后 `check`/`clippy`/`build` 都是秒级（§6 第 14 条） |
 
-**不过怎么办**：记下具体报错写进 `docs/PROJECT-NOTES.md`，当天定“换方案还是继续趟”，不要一个人硬啃三天。
+### 台阶 1：把屏交给 LVGL（已完成，2026-12-14）
 
-### 台阶 1：把屏交给 LVGL
+**交付**（`src/display/lvgl_screen.rs` + `src/display/jd9853.rs`，用户自己写）：
 
-- 驱动加 `draw_bitmap(&mut self, x, y, w, h, colors: &[u16])`：和 `fill_rect` 同一条 `set_window` + `0x2C` 路径，区别只是颜色来自 RAM 缓冲，不重复发常量。
-- 注册 display：`lv_display_create(320, 172)` → 设 draw buffer（172×40，RGB565，`static` 数组）→ flush 回调里 `draw_bitmap` + `lv_display_flush_ready`。
-- **验收**：`lv_obj_set_style_bg_color(screen, red, 0)` 整屏变红；连续改色不闪、不撕裂。
+- `Jd9853::draw_bitmap(x, y, w, h, colors: &[u16])` 与 `draw_bytes(x, y, w, h, data: &[u8], stride)`：同一条 `set_window` + `0x2C` 路。`draw_bytes` 逐行把 LVGL 的小端 `[低,高]` 交换成面板要的 `[高,低]`，按 `stride` 走行、按 `data.len() / stride` 裁行数（不足时 `warn!`）。
+- `Screen` 实现 `lvgl_rust::display::Flush`：`req.area()` 的 `x2`/`y2` 是**闭区间**，宽高要 `+1`；取 `req.stride()` 与 `req.pixels()` 交给 `draw_bytes`；阻塞 SPI 不调 `defer()`（drop 掉 `FlushRequest` 即表示缓冲可复用）。
+- 静态资源：`const BUF_ROWS: usize = 40;` `const BUF_BYTES: usize = 320 * BUF_ROWS * 2;`（25,600 B）、`static DRAW_BUF: DrawBuf<BUF_BYTES> = DrawBuf::new();`、`static SCREEN_CELL: DisplayCell<Screen> = DisplayCell::new();`。
+- 装配：`lvgl_rust::init(&mut guard)` → `Display::create(&mut lvgl, &SCREEN_CELL, Screen::new(lcd), 320, 172, DrawBuffers::single(&DRAW_BUF), RenderMode::Partial)`；`_display` 必须活到循环结束。
 
-### 台阶 2：心跳 + 触摸输入
+**验收（上板通过）**：给默认屏加一条 `bg_color = hex(0xFF00FF)` 的样式，整屏纯品红，颜色通道正确、无撕裂。
 
-- tick：`lv_tick_set_cb`，1 ms 递增（`esp-hal` 的 systimer 或定时中断计数）。
-- indev：`lv_indev_create()` + `set_type(POINTER)` + read 回调返回 `(x, y, pressed)`；x/y 复用现有 `map_to_screen`；抬起时 `pressed = false`，但坐标保持最后值。
-- **验收**：`label` 显示的坐标随手指变化，松手停住。
+**判读**：斜条纹 = 字节序或 stride 错；整屏黑 = display 没建成；红蓝互换 = 字节序反。
+
+### 台阶 2：心跳 + 触摸输入（进行中）
+
+- tick：主循环 `lvgl_rust::tick_inc(1)` 之后紧跟 `lv.timer_handler()`，再 `delay_millis(1)` —— 手写 tick 而不是注册回调。
+- indev：给 `TouchReader` 实现 `lvgl_rust::Read::read(&mut self, data: &mut IndevData)`：读到点就 `map_to_screen(raw_x, raw_y)` → `set_point` + `set_pressed(true)`；读不到（或 I2C 出错）就回填**上一次坐标** + `set_pressed(false)`。
+- 静态资源：`static TOUCH_CELL: IndevCell<TouchReader> = IndevCell::new();`，`Indev::create(&mut lvgl, &TOUCH_CELL, TouchReader::new(touch), IndevKind::Pointer)`；一个 `IndevCell` 只能创建一次。
+- 回调里只做一次 I2C 读（约 1.5 ms），不要 `delay`、不要每帧 `info!`；只在按下/抬起变化时打日志。
+- **验收**：按下/抬起日志与手指一致；四角原始坐标接近 (0,0)/(319,0)/(0,171)/(319,171)，镜像不对就改 `map_to_screen`。台阶 3 用 LVGL 的 `button` 真正验证点击。
 
 ### 台阶 3：第一个控件
 
