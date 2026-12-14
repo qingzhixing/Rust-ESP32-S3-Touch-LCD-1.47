@@ -19,9 +19,9 @@ use esp32_s3_touch_lcd::backlight::Backlight;
 use esp32_s3_touch_lcd::display::lvgl_screen::{DRAW_BUF, SCREEN_CELL, Screen};
 use esp32_s3_touch_lcd::display::rgb565::BLACK;
 use esp32_s3_touch_lcd::display::{self, Jd9853};
-use esp32_s3_touch_lcd::touch::axs5106l_chip;
+use esp32_s3_touch_lcd::touch::touch_indev::TOUCH_CELL;
+use esp32_s3_touch_lcd::touch::{TouchReader, axs5106l_chip};
 use log::info;
-use lvgl_rust::{Selector, Style};
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
@@ -74,11 +74,9 @@ fn main() -> ! {
         .expect("SPI2 config")
         .with_sck(peripherals.GPIO38)
         .with_mosi(peripherals.GPIO39);
-
     let cs = Output::new(peripherals.GPIO21, Level::High, OutputConfig::default());
     let dc = Output::new(peripherals.GPIO45, Level::Low, OutputConfig::default());
     let rst = Output::new(peripherals.GPIO40, Level::High, OutputConfig::default());
-
     let mut lcd = Jd9853::new(spi, cs, dc, rst);
     lcd.init().expect("JD9853 init");
     lcd.fill(BLACK).expect("fill");
@@ -92,7 +90,7 @@ fn main() -> ! {
     let touch_rst = Output::new(peripherals.GPIO48, Level::Low, OutputConfig::default());
     let mut touch = axs5106l_chip::Axs5106l::new(i2c, touch_rst);
     touch.reset();
-    info!("Touch ID = {:#04X}", touch.read_id().expect("touch id"));
+    info!("Touch I2C ID = {:#04X}", touch.read_id().expect("touch id"));
 
     let mut guard = Guard;
     let mut lvgl = match lvgl_rust::init(&mut guard) {
@@ -114,15 +112,14 @@ fn main() -> ! {
     .expect("display");
     info!("LVGL Display created.");
 
-    static BG: Style = Style::new();
-    {
-        let mut st = lvgl.style(&BG);
-        st.set_bg_color(lvgl_rust::color::hex(0x2050A0));
-    } // st 在这里 drop → LVGL 收到「样式变了」的通知
-    {
-        let mut scr = lvgl.edit(|lv| lv.screen_active()).expect("screen");
-        scr.add_style(&BG, Selector::DEFAULT);
-    } // 必须在这里还回 lvgl 的独占借用，才能在循环里用 lvgl
+    let _indev = lvgl_rust::Indev::create(
+        &mut lvgl,
+        &TOUCH_CELL,
+        TouchReader::new(touch),
+        lvgl_rust::IndevKind::Pointer,
+    )
+    .expect("indev");
+    info!("LVGL Indev created.");
 
     let delay = Delay::new();
 
