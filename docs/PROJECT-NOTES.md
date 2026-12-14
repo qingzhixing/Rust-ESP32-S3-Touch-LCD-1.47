@@ -119,8 +119,8 @@ export PATH="/c/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp-elf/bin:/c/U
 - `alloc` **未启用**（没有 `esp-alloc`），不要用 `Vec`/`String`/`Box`。
 - PSRAM **未启用**。要启用需三件套：esp-hal features 加 `unstable` + `psram`、`[env] ESP_HAL_CONFIG_PSRAM_MODE="octal"`、代码里 `esp_alloc::psram_allocator!`，且必须 release 构建。当前 110KB 帧缓冲放静态区够用，暂不需要。
 - **LVGL 构建环境变量**（lvgl-rust 0.3.2 + LVGL 9.6，全部写在 `.cargo/config.toml` 的 `[env]`，2026-12-10）：`CC_xtensa_esp32s3_none_elf=xtensa-esp32s3-elf-gcc`（否则 LVGL 的 C 源码被 host gcc 编译，架构不匹配）；`CFLAGS_xtensa_esp32s3_none_elf=-mlongcalls`（防 `relocation truncated to fit: R_XTENSA_SLOT0_OP`）；`DEP_LV_CONFIG_PATH=lvgl_conf`（否则 `lvgl-rust-sys` 的 build 脚本在 build/main.rs:233 panic）；`TMP`/`TEMP` 指向 `target`（原因见 §6 第 10 条）。
-- **`BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf` 不进仓库**（2026-12-10 起）：它指向本机 Xtensa 工具链的 newlib 头目录 `<toolchain>/xtensa-esp-elf/xtensa-esp-elf/include`（必须套两层），bindgen 靠它找 `inttypes.h`。路径随机器/用户名变，写进仓库会让别的机器直接失败（见 §6 第 12 条）。本机写在用户级 `C:/Users/qingzhixing/.cargo/config.toml` 的 `[env]` 里。
-- **`LIBCLANG_PATH` 不要写进脚本**（2026-12-14）：本机 Windows 用户变量已指向 `<toolchain>/xtensa-esp32-elf-clang/esp-clang/bin/libclang.dll`，bindgen 直接用它即可。`scripts/check.sh` 曾把它覆盖成目录（正斜杠形式），构建脚本指纹随之变化 → 在门禁与编辑器之间切换就重编 484 个 `.c`（见 §6 第 14 条）。**换机器只改这一处**；漏设的症状见 §6 第 12 条。真要重建云端 CI 时，用 `xtensa-esp32s3-elf-gcc -E -Wp,-v -xc /dev/null` 读出编译器自己的头文件搜索列表，挑出含 `stdint.h` 的目录拼成 `-I...` 再 `export`（别用 `-print-sysroot` 猜目录名，见 §6 第 12 条）。
+- **`BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf` 不进仓库**（2026-12-10 起）：它指向本机 Xtensa 工具链的 newlib 头目录 `<toolchain>/xtensa-esp-elf/xtensa-esp-elf/include`（必须套两层），bindgen 靠它找 `inttypes.h`。路径随机器/用户名变，写进仓库会让别的机器直接失败（见 §6 第 12 条）。本机写在用户级 `C:/Users/qingzhixing/.cargo/config.toml` 的 `[env]` 里。**换机器只改这一处**；漏设的症状见 §6 第 12 条。真要重建云端 CI 时，用 `xtensa-esp32s3-elf-gcc -E -Wp,-v -xc /dev/null` 读出编译器自己的头文件搜索列表，挑出含 `stdint.h` 的目录拼成 `-I...` 再 `export`（别用 `-print-sysroot` 猜目录名，见 §6 第 12 条）。
+- **`LIBCLANG_PATH` 不要写进脚本**（2026-12-14）：本机 Windows 用户变量已指向 `<toolchain>/xtensa-esp32-elf-clang/esp-clang/bin/libclang.dll`，bindgen 直接用它即可。`scripts/check.sh` 曾把它覆盖成目录（正斜杠形式），构建脚本指纹随之变化 → 在门禁与编辑器之间切换就重编 484 个 `.c`（见 §6 第 14 条）。换机器只在新机器的用户环境变量里设一次，不要写进脚本或仓库。
 - `lvgl_conf/lv_conf.h` 从 lvgl-rust 源码的 `conf/lv_conf.h` 原样拷贝（`LV_COLOR_DEPTH 16`、`LV_COLOR_FORMAT_DEFAULT=RGB565`、OBJ_ID 三行已启用），改 LVGL 配置只改这个文件。
 - `.vscode/settings.json` 里 `rust-analyzer.cargo.allTargets=false` + `check.allTargets=false` + `check.overrideCommand=["cargo","check","--message-format=json"]`，这是为绕开 `--all-targets` 在 no_std 工程上编 test harness 的假报错（`can't find crate for test`）。改完要 `Rust Analyzer: Restart Server`。
 
@@ -145,7 +145,7 @@ export PATH="/c/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp-elf/bin:/c/U
     - 对策：① 冷编译那两三分钟别保存文件，让它完整跑完一轮（之后每次保存只花 2 秒）；② 只留一个 VS Code 窗口，必要时 `Rust Analyzer: Restart Server`；③ 想彻底不受打断，在**用户设置**（不要写进仓库的 `.vscode/settings.json`）关掉 `"rust-analyzer.checkOnSave": false`，编辑器内改用手动 `cargo check`。
     - 真正会触发冷编译的只有：改 `.cargo/config.toml`、`lvgl_conf/lv_conf.h`、`Cargo.toml` 的依赖，或 `cargo clean` —— 都是一次性成本。想再缩短冷编译，就裁 `lv_conf.h`（关掉用不到的 widget/module，484 个 `.c` 能降到一两百个）。
     - **2026-12-14 补记：真正的元凶是 `LIBCLANG_PATH` 不一致。** 用 `CARGO_LOG=cargo::core::compiler::fingerprint=info cargo check` 抓到 `dirty: EnvVarChanged { name: "LIBCLANG_PATH", old_value: Some("C:/Users/.../esp-clang/bin"), new_value: Some("C:\\Users\\...\\esp-clang\\bin\\libclang.dll") }`：Windows 用户变量指向 **`libclang.dll` 文件本体**，而 `scripts/check.sh` 用目录（正斜杠）覆盖了它。构建脚本指纹把 `LIBCLANG_PATH` 算在内，于是「门禁 ↔ 编辑器/裸 cargo」每切换一次就白编 484 个 `.c`（17:47:24 那一批 `.o` 就是门禁那轮重编的）。修法：让两边看到同一个值 —— 已删掉 `check.sh` 里的 `export LIBCLANG_PATH`，改用用户环境变量。
-    - 顺带确认：`clippy` 与 `build` 各有一套指纹（门禁内实测 clippy 那轮 4m11s、build 那轮 8.9s，后者只重跑构建脚本、不重编 C），所以一次门禁最多编两轮 C，属一次性成本。
+    - 顺带记个数（同一轮门禁）：clippy 那步 4m11s、build 那步 8.9s。8.9 秒远小于 484 个 `.c` 所需的 2.5 分钟，说明 build 那步没有重编 C，一次完整门禁最多只编一轮。
 
 ## 7. 驱动知识摘要（详见 `docs/HARDWARE-NOTES.md`）
 
