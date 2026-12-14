@@ -103,9 +103,10 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 | 编译 | `cargo build` |
 | 编译+烧录+串口 | `cargo run`（runner 已配 `espflash flash --monitor --chip esp32s3 --flash-size 16mb`） |
 | 只看串口 | `espflash monitor` |
-| 格式化检查（与 CI 一致） | `cargo fmt --all -- --check` |
-| lint（与 CI 一致） | `cargo clippy --all-features --workspace -- -D warnings` |
-| CI 还会跑 | `cargo build --release` |
+| 格式化检查 | `cargo fmt --all -- --check` |
+| lint | `cargo clippy --all-features --workspace -- -D warnings` |
+| release 构建（手动，门禁不跑） | `cargo build --release` |
+| 收尾门禁（唯一） | `bash scripts/check.sh`（fmt → clippy → build，末行 `all gates passed`） |
 
 串口：`Ctrl+R` 复位，`Ctrl+C` 退出 monitor。
 
@@ -117,7 +118,7 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 - `alloc` **未启用**（没有 `esp-alloc`），不要用 `Vec`/`String`/`Box`。
 - PSRAM **未启用**。要启用需三件套：esp-hal features 加 `unstable` + `psram`、`[env] ESP_HAL_CONFIG_PSRAM_MODE="octal"`、代码里 `esp_alloc::psram_allocator!`，且必须 release 构建。当前 110KB 帧缓冲放静态区够用，暂不需要。
 - **LVGL 构建环境变量**（lvgl-rust 0.3.2 + LVGL 9.6，全部写在 `.cargo/config.toml` 的 `[env]`，2026-12-10）：`CC_xtensa_esp32s3_none_elf=xtensa-esp32s3-elf-gcc`（否则 LVGL 的 C 源码被 host gcc 编译，架构不匹配）；`CFLAGS_xtensa_esp32s3_none_elf=-mlongcalls`（防 `relocation truncated to fit: R_XTENSA_SLOT0_OP`）；`DEP_LV_CONFIG_PATH=lvgl_conf`（否则 `lvgl-rust-sys` 的 build 脚本在 build/main.rs:233 panic）；`TMP`/`TEMP` 指向 `target`（原因见 §6 第 10 条）。
-- **`BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf` 不进仓库**（2026-12-10 起）：它指向本机 Xtensa 工具链的 newlib 头目录 `<toolchain>/xtensa-esp-elf/xtensa-esp-elf/include`（必须套两层），bindgen 靠它找 `inttypes.h`。路径随机器/用户名变，写进仓库会让别的机器和 CI 直接失败（见 §6 第 12 条）。本机写在用户级 `C:/Users/qingzhixing/.cargo/config.toml` 的 `[env]` 里；CI 在 `.github/workflows/rust_ci.yml` 的 run 步骤里现算：用 `xtensa-esp32s3-elf-gcc -E -Wp,-v -xc /dev/null` 读出编译器自己的头文件搜索列表，挑出含 `stdint.h` 的目录拼成 `-I...` 再 `export`（不要用 `-print-sysroot` + 猜目录名：runner 上工具链多一层版本目录，猜出来会多套一层 `xtensa-esp-elf`，clang 找不到头就退回宿主机 `/usr/include`，又变成 §6 第 12 条的错）。**换机器只改这一处**；漏设的症状见 §6 第 12 条。
+- **`BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf` 不进仓库**（2026-12-10 起）：它指向本机 Xtensa 工具链的 newlib 头目录 `<toolchain>/xtensa-esp-elf/xtensa-esp-elf/include`（必须套两层），bindgen 靠它找 `inttypes.h`。路径随机器/用户名变，写进仓库会让别的机器直接失败（见 §6 第 12 条）。本机写在用户级 `C:/Users/qingzhixing/.cargo/config.toml` 的 `[env]` 里。**换机器只改这一处**；漏设的症状见 §6 第 12 条。真要重建云端 CI 时，用 `xtensa-esp32s3-elf-gcc -E -Wp,-v -xc /dev/null` 读出编译器自己的头文件搜索列表，挑出含 `stdint.h` 的目录拼成 `-I...` 再 `export`（别用 `-print-sysroot` 猜目录名，见 §6 第 12 条）。
 - `lvgl_conf/lv_conf.h` 从 lvgl-rust 源码的 `conf/lv_conf.h` 原样拷贝（`LV_COLOR_DEPTH 16`、`LV_COLOR_FORMAT_DEFAULT=RGB565`、OBJ_ID 三行已启用），改 LVGL 配置只改这个文件。
 - `.vscode/settings.json` 里 `rust-analyzer.cargo.allTargets=false` + `check.allTargets=false` + `check.overrideCommand=["cargo","check","--message-format=json"]`，这是为绕开 `--all-targets` 在 no_std 工程上编 test harness 的假报错（`can't find crate for test`）。改完要 `Rust Analyzer: Restart Server`。
 
@@ -125,8 +126,8 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 
 1. **RWX 段链接警告**（`has a LOAD segment with RWX permissions`）：ESP32-S3 无 MMU 页权限，esp-hal 链接脚本就这样，无功能问题。已在 `.cargo/config.toml` 用 `-C link-arg=-Wl,--no-warn-rwx-segments` 静音。
 2. **rust-analyzer 报 `can't find crate for test`**：属 flycheck 诊断，只影响编辑器。根因是 `--all-targets`，`Cargo.toml` 的 `[lib] test=false` 挡不住。修法在 RA 配置（见上）。
-3. **CI 的 `cargo fmt --check` 要求文件以换行结尾**：`src/lib.rs` 少一个 `\n` 就会红。手写/脚本写入文件时注意。
-4. **push 走 SSH**：HTTPS + gh token 缺 `workflow` scope，会因 `.github/workflows/rust_ci.yml` 被服务端拒。remote 已设为 `git@github.com:qingzhixing/Rust-ESP32-S3-Touch-LCD-1.47.git`。
+3. **`cargo fmt --check` 要求文件以换行结尾**：`src/lib.rs` 少一个 `\n` 就会失败。手写/脚本写入文件时注意。
+4. **push 走 SSH**：remote 已设为 `git@github.com:qingzhixing/Rust-ESP32-S3-Touch-LCD-1.47.git`（HTTPS + gh token 曾因缺 `workflow` scope 被拒）。
 5. **curl 访问 waveshare.net 要加 `--ssl-no-revoke`**（schannel `CRYPT_E_REVOCATION_OFFLINE`）。
 6. **MSYS 没有 unzip**，用捆绑 Python：`C:/Users/qingzhixing/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe -m zipfile -e`。
 7. **MSYS 下 curl `-o /dev/null` 会生成名为 `CON` 的实体文件**（Windows 保留设备名，删不掉，需 PowerShell `\\?\` 前缀删除）。
@@ -134,7 +135,8 @@ export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-e
 9. **`git push` 卡住不报错**（2026-12-10 实测）：直连 `github.com:22` 会 TCP 超时，Git 只挂着不输出（同一条 `ssh -T` 几分钟前还能成功，属线路抽风）。修法：`~/.ssh/config` 给 `github.com` 加一行 `ProxyCommand C:/PROGRA~1/Git/mingw64/bin/connect.exe -H 127.0.0.1:7890 %h %p` —— `connect.exe` 是 Git for Windows 自带的 HTTP CONNECT 小工具，8.3 短名用来避开路径空格，`-H` 表示走 HTTP 代理（Clash 默认 7890）。代理没开时 push 会立刻 `Connection refused` 而不是卡两分钟。已写入本机 `~/.ssh/config`。
 10. **构建 LVGL 时报 `Cannot create temporary file in C:\Users\QINGZH~1\AppData\Local\Temp: Permission denied`**（2026-12-10 实测）：这是 **gcc 自己**打印的（退出码 3）—— gcc 编译 C 源码要往临时目录写中间文件，而本机上**由 cargo 构建脚本派生的进程写 `%TEMP%` 及工作区外目录都被拒**（实测 `CreateFileA` 返回 `ERROR_ACCESS_DENIED`=5，fopen 得 `errno=13`；同一个探测程序从 bash 直接跑却能写）。后果不止 build 失败：`lvgl-rust-sys` 的 build 脚本失败会让 `cargo check` 以 101 退出，rust-analyzer 随即报 `Cargo watcher failed, the command produced no valid metadata`，看起来像"r-a 坏了"。修法：`.cargo/config.toml` 的 `[env]` 里 `TMP = { value = "target", relative = true, force = true }`，`TEMP` 同理 —— `force = true` **必须加**，cargo 的 `[env]` 默认不覆盖 shell 里已有的同名变量（实测过）；C 编译器的临时文件因此落在 `target/`，`cargo clean` 一并清掉。
 11. **`Inherited flag "-fstack-protector-all" is not supported by the currently used CC` 警告**：来自 `.cargo/config.toml` 的 `-Z stack-protector=all`，是 cc-rs 对 C 编译器家族探测时的提示，不影响编译结果，可忽略。
-12. **CI 在 Linux 上编 LVGL 报 `inttypes.h file not found` / `/usr/include/stdint.h:26: fatal error: 'bits/libc-header-start.h' file not found`**（2026-12-10 实测）：`lvgl-rust-sys` 的 `clang_args()`（`build/main.rs:190-215`）只给 bindgen 传 LVGL 自己的 `-I`，clang 的 libc 头全靠 `BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf` 提供。这条曾把 Windows 绝对路径提交进 `.cargo/config.toml`，ubuntu runner 上没有该路径 → clang 退到宿主机 `/usr/include`（glibc 的 `stdint.h` 又要 `x86_64-linux-gnu/bits/`，clang 不搜）→ 报错并让 `build --release` 与 clippy 两个 job 同时红（fmt 仍绿）。修法见 §5：变量放用户级 cargo 配置，CI 里现算路径。附带结论：`-ffreestanding` 不能救 —— clang 自带的 `inttypes.h` 是 `include_next` 包装，没有 newlib 头照样找不到（实测 panic 在 `main.rs:281`）。
+12. **Linux 上编 LVGL 报 `inttypes.h file not found` / `/usr/include/stdint.h:26: fatal error: 'bits/libc-header-start.h' file not found`**（2026-12-10 实测）：`lvgl-rust-sys` 的 `clang_args()`（`build/main.rs:190-215`）只给 bindgen 传 LVGL 自己的 `-I`，clang 的 libc 头全靠 `BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf` 提供。这条曾把 Windows 绝对路径提交进 `.cargo/config.toml`，ubuntu runner 上没有该路径 → clang 退到宿主机 `/usr/include`（glibc 的 `stdint.h` 又要 `x86_64-linux-gnu/bits/`，clang 不搜）→ 报错并让 `build --release` 与 clippy 两个 job 同时红（fmt 仍绿）。修法见 §5：变量放用户级 cargo 配置（云端 CI 已移除，此坑仍适用于任何 Linux/他机构建环境）。附带结论：`-ffreestanding` 不能救 —— clang 自带的 `inttypes.h` 是 `include_next` 包装，没有 newlib 头照样找不到（实测 panic 在 `main.rs:281`）。
+13. **云端 CI 已移除**（2026-12-10 决定）：Linux runner 与 Windows 本机工具链布局不同，适配成本高且维护体验差；`.github/workflows/rust_ci.yml` 已删，`bash scripts/check.sh` 是唯一门禁。需要历史版本时 `git log -- .github` 找回。
 
 ## 7. 驱动知识摘要（详见 `docs/HARDWARE-NOTES.md`）
 

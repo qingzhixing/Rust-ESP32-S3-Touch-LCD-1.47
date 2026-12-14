@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本地门禁：与 .github/workflows/rust_ci.yml 的三条命令保持一致。
+# 本地门禁：fmt → clippy -D warnings → build（仓库唯一门禁，2026-12-10 起不再有云端 CI）。
 # 用法（仓库根目录）：bash scripts/check.sh
 set -euo pipefail
 

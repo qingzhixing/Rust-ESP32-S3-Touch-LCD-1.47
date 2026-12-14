@@ -536,7 +536,7 @@ fn clip_rect(x: u16, y: u16, w: u16, h: u16) -> Option<(u16, u16, u16, u16)> {
 - 测量口径固定成“事务数 × 开销 + 字节数带宽”，别再用“效率百分比”描述（见 PROJECT-NOTES §13）。
 - 双缓冲：2 × 110 KB 放 PSRAM，先画后刷，消除撕裂。
 - 目标：简单动画 30–60 fps。
-- 固件发布、README 补全、CI 保持 `build --release` 绿。
+- 固件发布、README 补全、`bash scripts/check.sh` 保持绿。
 
 ---
 
