@@ -4,7 +4,8 @@
 set -euo pipefail
 
 export PATH="/c/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp-elf/bin:/c/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-elf-clang/esp-clang/bin:$PATH"
-export LIBCLANG_PATH="C:/Users/qingzhixing/.rustup/toolchains/esp/xtensa-esp32-elf-clang/esp-clang/bin"
+# 不要在这里设置 LIBCLANG_PATH：Windows 用户变量已指向 esp-clang 的 libclang.dll，
+# 覆盖它与编辑器里的 cargo 不一致，会改变构建脚本指纹 → LVGL 全量重编（PROJECT-NOTES §6 第 14 条）。
 
 echo "== toolchain"
 rustc --version
