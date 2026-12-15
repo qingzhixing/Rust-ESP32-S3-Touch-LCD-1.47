@@ -104,3 +104,14 @@
   - **构建缓存靠“指纹跑完一次”**：冷编译 LVGL 要 2–3 分钟（484 个 `.c`），被打断就从头再来；跑完一次之后 `check`/`clippy`/`build` 全是秒级（PROJECT-NOTES §6 第 14 条）。
 - 卡住：`lvgl_rust::base::LvglAccess` 报 module private（正确路径是 crate 根 `lvgl_rust::LvglAccess`）；`#[panic_handler] function required`（bin 里缺 `use esp_backtrace as _;`）；`draw_bitmap` 的 `chunks_exact(w)` 只产完整行、源数据不足时窗口已按 h 行开，会留 GRAM 旧内容 —— 必须先用 `colors.len() / w` 裁 h 再 `set_window`。
 - 下一步：台阶 2 触摸 indev（`Read::read` + `IndevCell` + `Indev::create`），把 `map_to_screen` 接进 LVGL 的指针输入。
+
+## 2026-12-15 · M7 台阶 2–3：触摸接入与按钮点击计数
+
+- 做了什么：触摸作为 LVGL 指针输入接入（`Indev::create` + `TouchReader` + `TOUCH_CELL`）；建 `Label` + `Button`，label `center()`，button `align(Align::TOP_LEFT, 16, 16)` + `on_with(EventCode::CLICKED, ...)` 点一下加一，上板验收通过。
+- 学到：
+  - `Handle::get(&lvgl)` 返回共享视图 `&W`，`get_mut(&mut lvgl)` 返回独占句柄 `ObjMut<'_, W>`；`on_with` 只挂在共享视图上，`ObjMut` 上要 `button.view().on_with(...)`。
+  - `screen_active_mut()` 是 LVGL 活动屏幕对象（控件树根），和把 LCD 交给 LVGL 的硬件 `Screen` 不是一回事，变量名分开成 `root` / `hw_screen`。
+  - 默认主题自带浅灰白屏底（`LIGHT_COLOR_SCR`）和灰色圆角按钮；没设颜色也会变白，不是自己代码的问题。
+  - 创建控件那段包进 `{ }`，出块归还 `&mut Lvgl`，后面才能 `get_mut`。
+- 卡住：`on_with` 调在 `ObjMut` 上编译报 method not found；两个 `screen` 变量重名混淆。
+- 下一步：M7 台阶 4（可选）样式与字体，或进 M8 SD 卡与图片。
