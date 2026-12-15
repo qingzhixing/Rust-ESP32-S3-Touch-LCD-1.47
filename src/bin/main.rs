@@ -106,11 +106,11 @@ fn main() -> ! {
     };
     info!("LVGL initialized.");
 
-    let active_screen = Screen::new(lcd); // lcd 被移动进去，之后不能再碰 lcd
+    let hw_screen = Screen::new(lcd); // lcd 被移动进去，之后不能再碰 lcd
     let _display = lvgl_rust::Display::create(
         &mut lvgl,
         &SCREEN_CELL,
-        active_screen,
+        hw_screen,
         display::WIDTH as u32,  // 宽
         display::HEIGHT as u32, // 高
         lvgl_rust::DrawBuffers::single(&DRAW_BUF),
@@ -129,11 +129,11 @@ fn main() -> ! {
     info!("LVGL Indev created.");
 
     let (label_handle, button_handle) = {
-        let mut screen = lvgl.screen_active_mut().expect("screen");
-        let label = Label::create(&mut screen).expect("label");
+        let mut root = lvgl.screen_active_mut().expect("screen");
+        let label = Label::create(&mut root).expect("label");
         label.set_text_u32(0);
         let label_handle = label.handle().expect("label handle");
-        let button = Button::create(&mut screen).expect("button");
+        let button = Button::create(&mut root).expect("button");
         let button_handle = button.handle().expect("button handle");
         (label_handle, button_handle)
     };
