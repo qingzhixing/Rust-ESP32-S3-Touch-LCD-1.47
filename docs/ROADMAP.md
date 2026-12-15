@@ -546,7 +546,7 @@ let (label_handle, button_handle) = {
 };
 ```
 
-3. 布局（每个对象单独借 `&mut lvgl`，拿到的是 `ObjMut`）：`label_handle.get_mut(&mut lvgl)` → `center()`；`button_handle.get_mut(&mut lvgl)` → `set_size(100, 60)` → `align_to(None, Align::TOP_LEFT, 16, 16)`（**对象上没有 `align()` 方法**；`align_to` 的第一个参数 `base = None` 表示相对父对象，返回 `Result`）。
+3. 布局（每个对象单独借 `&mut lvgl`，拿到的是 `ObjMut`）：`label_handle.get_mut(&mut lvgl)` → `center()`；`button_handle.get_mut(&mut lvgl)` → `set_size(100, 60)` → `align(Align::TOP_LEFT, 16, 16)`（对齐到父对象、无返回值；要对齐到别的对象才用 `align_to(base, align, x, y)`，它返回 `Result`）。
 4. 事件（零捕获闭包 + `data = Handle<Label>`）：
 
 ```rust
@@ -584,20 +584,21 @@ button_handle
    label_handle.get_mut(&mut lvgl).expect("label").center();
    let mut button = button_handle.get_mut(&mut lvgl).expect("button");
    button.set_size(100, 60);
-   button.align_to(None, Align::TOP_LEFT, 16, 16).expect("align");
+   button.align(Align::TOP_LEFT, 16, 16);
    ```
-   `center()` 等价于 `align_to(None, Align::CENTER, 0, 0)`；`align_to` 返回 `Result`，所以要 `expect`。
+
+   `center()` 内部就是 `lv_obj_center`，等价于 `align(Align::CENTER, 0, 0)`。
 5. 最后加 `on_with` 事件：点按钮 → 数字 +1、串口打 `click 1`。
 
 **编译报错对照**（都是这条路上真会撞上的）
 
-| 报错 | 原因 / 改法 |
-| --- | --- |
-| `unresolved import lvgl_rust::enums::Align` | `Align` 确实在 `lvgl_rust::enums` 下（0.3.2 已核对），别换路径 |
-| `no method named align` | 对象上只有 `align_to(base, align, x, y)`，没有 `align` |
-| `cannot borrow lvgl as mutable more than once` | 把建对象那段包进 `{ }`，出块再 `get_mut` |
-| `use on_static for larger state`（const panic） | 闭包捕获了局部变量，改成零捕获 + `static` |
-| `RegistryFull` | 槽位耗尽（默认 32）；别在 loop 里反复 `handle()` |
+
+| 报错                                            | 原因 / 改法                                                    |
+| ------------------------------------------------- | ---------------------------------------------------------------- |
+| `unresolved import lvgl_rust::enums::Align`     | `Align` 确实在 `lvgl_rust::enums` 下（0.3.2 已核对），别换路径 |
+| `cannot borrow lvgl as mutable more than once`  | 把建对象那段包进 `{ }`，出块再 `get_mut`                       |
+| `use on_static for larger state`（const panic） | 闭包捕获了局部变量，改成零捕获 + `static`                      |
+| `RegistryFull`                                  | 槽位耗尽（默认 32）；别在 loop 里反复 `handle()`               |
 
 **验收**：浅灰底 + 蓝色圆角按钮（默认主题自带）+ 屏幕中间 `0`；点一下数字 +1；拖动不误触；贴边不崩（裁剪已在驱动层）。
 
