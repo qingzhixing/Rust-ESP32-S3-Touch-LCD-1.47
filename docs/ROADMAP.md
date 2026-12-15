@@ -600,7 +600,7 @@ button_handle
 | `use on_static for larger state`（const panic） | 闭包捕获了局部变量，改成零捕获 + `static`                      |
 | `RegistryFull`                                  | 槽位耗尽（默认 32）；别在 loop 里反复 `handle()`               |
 
-**验收**：浅灰底 + 蓝色圆角按钮（默认主题自带）+ 屏幕中间 `0`；点一下数字 +1；拖动不误触；贴边不崩（裁剪已在驱动层）。
+**验收**：浅灰白底（默认主题 `LIGHT_COLOR_SCR` = `lv_palette_lighten(GREY, 4)`，肉眼看接近白）+ 灰色圆角按钮（默认主题自带；LVGL 9.6 的按钮是灰色，不是蓝色）+ 屏幕中间 `0`；点一下数字 +1；拖动不误触；贴边不崩（裁剪已在驱动层）。
 
 **顺带验证触摸映射**：按钮在左上，点它就该响应。若要点对角/镜像角才响应，按落角改 `src/touch/mod.rs` 的 `map_to_screen`：
 
