@@ -10,18 +10,18 @@
 ## 0. 进度快照
 
 
-| 里程碑 | 内容                               | 状态                                       |
-| -------- | ------------------------------------ | -------------------------------------------- |
-| M0     | 工具链、Hello world、flash/monitor | 已完成                                     |
-| M1     | JD9853 复位与初始化（T2）          | 已完成，真板点亮（随机噪点）               |
-| M2     | 显示基础：set_window + fill（T3）  | 已完成，整屏四色上板                       |
-| M3     | 绘图原语：矩形、分块填充、颜色     | 已完成，验收画面上板；屏已切横屏 320×172  |
-| M4     | 文字渲染：embedded-graphics 适配层 | 已完成，5 项自测上板（2026-12-09）         |
-| M5     | 触摸：I2C + AXS5106L 读点          | 已完成台阶 1–3（2026-12-10），台阶 4 跳过           |
-| M6     | 交互整合：旋转、按钮、坐标映射     | 旋转已完成；按钮收进 M7（LVGL 控件提供）             |
+| 里程碑 | 内容                               | 状态                                                                               |
+| -------- | ------------------------------------ | ------------------------------------------------------------------------------------ |
+| M0     | 工具链、Hello world、flash/monitor | 已完成                                                                             |
+| M1     | JD9853 复位与初始化（T2）          | 已完成，真板点亮（随机噪点）                                                       |
+| M2     | 显示基础：set_window + fill（T3）  | 已完成，整屏四色上板                                                               |
+| M3     | 绘图原语：矩形、分块填充、颜色     | 已完成，验收画面上板；屏已切横屏 320×172                                          |
+| M4     | 文字渲染：embedded-graphics 适配层 | 已完成，5 项自测上板（2026-12-09）                                                 |
+| M5     | 触摸：I2C + AXS5106L 读点          | 已完成台阶 1–3（2026-12-10），台阶 4 跳过                                         |
+| M6     | 交互整合：旋转、按钮、坐标映射     | 旋转已完成；按钮收进 M7（LVGL 控件提供）                                           |
 | M7     | 图形库 / LVGL 选型与接入           | 台阶 0–1 已完成（2026-12-14），台阶 2 已提交待上板验收，台阶 3 教学已定（待实现） |
-| M8     | SD 卡与图片显示                    | 未开始                                     |
-| M9     | 性能与收尾：DMA、双缓冲、发布      | 未开始                                     |
+| M8     | SD 卡与图片显示                    | 未开始                                                                             |
+| M9     | 性能与收尾：DMA、双缓冲、发布      | 未开始                                                                             |
 
 ## 每个里程碑都走同一套流程
 
@@ -458,10 +458,11 @@ fn clip_rect(x: u16, y: u16, w: u16, h: u16) -> Option<(u16, u16, u16, u16)> {
 
 **选型（2026-12-10 查证，不是凭印象）**：
 
-| 候选 | 结论 |
-| --- | --- |
+
+| 候选                                                                             | 结论                                                                                                                                            |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `lvgl-rust` 0.3.2（LVGL 9.6，[repo](https://github.com/AlixANNERAUD/lvgl_rust)） | **选它**：真 `no_std`，默认**不需要堆**（对象放 `static`，用 `LvglAccess`/`Session` 保证独占访问）；底层 `lvgl-rust-sys` 用 `cc` 编译 LVGL 源码 |
-| `lvgl` 0.6.2（lvgl-rs） | 不选：绑的是 LVGL 8.x，`lvgl-sys` 依赖 `bindgen 0.64` + `cc`，安全性设计弱一档 |
+| `lvgl` 0.6.2（lvgl-rs）                                                          | 不选：绑的是 LVGL 8.x，`lvgl-sys` 依赖 `bindgen 0.64` + `cc`，安全性设计弱一档                                                                  |
 
 **两条共同门槛（躲不开，先认下来）**：
 
@@ -483,12 +484,13 @@ fn clip_rect(x: u16, y: u16, w: u16, h: u16) -> Option<(u16, u16, u16, u16)> {
 3. `.cargo/config.toml` 的 `[env]`：`CC_xtensa_esp32s3_none_elf=xtensa-esp32s3-elf-gcc`、`CFLAGS_xtensa_esp32s3_none_elf=-mlongcalls`、`TMP`/`TEMP` 用 `force = true` 指到 `target`。
 4. `BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf` **不进仓库**，写在本机用户级 `~/.cargo/config.toml`。
 
-| 现象 | 原因 / 处理 |
-| --- | --- |
-| `DEP_LV_CONFIG_PATH must point to a directory containing lv_conf.h` | `[env]` 没生效或目录名写错（§5） |
-| `Cannot create temporary file ... Permission denied` | gcc 写不进 `%TEMP%`，用 `force = true` 把 `TMP`/`TEMP` 指到 `target`（§6 第 10 条） |
-| bindgen 报 `inttypes.h file not found` | 缺 newlib 头路径（§6 第 12 条） |
-| 冷编译要 2–3 分钟（484 个 `.c`） | 正常；之后 `check`/`clippy`/`build` 都是秒级（§6 第 14 条） |
+
+| 现象                                                                | 原因 / 处理                                                                          |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `DEP_LV_CONFIG_PATH must point to a directory containing lv_conf.h` | `[env]` 没生效或目录名写错（§5）                                                    |
+| `Cannot create temporary file ... Permission denied`                | gcc 写不进 `%TEMP%`，用 `force = true` 把 `TMP`/`TEMP` 指到 `target`（§6 第 10 条） |
+| bindgen 报 `inttypes.h file not found`                              | 缺 newlib 头路径（§6 第 12 条）                                                     |
+| 冷编译要 2–3 分钟（484 个 `.c`）                                   | 正常；之后 `check`/`clippy`/`build` 都是秒级（§6 第 14 条）                         |
 
 ### 台阶 1：把屏交给 LVGL（已完成，2026-12-14）
 
@@ -544,8 +546,7 @@ let (label_handle, button_handle) = {
 };
 ```
 
-3. 布局（每个对象单独借 `&mut lvgl`）：`label_handle.get_mut(&mut lvgl)` → `center()`；`button_handle.get_mut(&mut lvgl)` → `set_size(100, 60)` → `align(Align::TOP_LEFT, 16, 16)`。
-
+3. 布局（每个对象单独借 `&mut lvgl`，拿到的是 `ObjMut`）：`label_handle.get_mut(&mut lvgl)` → `center()`；`button_handle.get_mut(&mut lvgl)` → `set_size(100, 60)` → `align_to(None, Align::TOP_LEFT, 16, 16)`（**对象上没有 `align()` 方法**；`align_to` 的第一个参数 `base = None` 表示相对父对象，返回 `Result`）。
 4. 事件（零捕获闭包 + `data = Handle<Label>`）：
 
 ```rust
@@ -562,21 +563,59 @@ button_handle
     .expect("on click");
 ```
 
+**逐行解读：这段代码为什么长这样**（2026-12-15 补）
+
+- **`Handle` 是什么**：4 字节的注册表槽位号（`NonZeroU32` + 类型标记），`Copy`，不拥有对象。对象本身归 LVGL 管，`Handle` 只是"凭票取用"，所以能存进 `static`、跨作用域、跨回调。
+- **`WidgetExt` 为什么写 `as _`**：它只给三个方法（`handle()` / `find_handle()` / `own()`），起名字没用，匿名导入只是为了能写 `.handle()`。
+- **`static COUNTER` 为什么必须存在**：`on_with` 的闭包要求零捕获（内部存成 `fn` 指针 + `'static` 数据），捕获任何局部变量都编译失败。状态只能放 `static`；`static` 又要求 `Sync`，所以不能 `Cell`/不能原地改，要用原子类型。
+- **那段花括号 `{ ... }` 在干嘛**：`lvgl.edit(...)` 与 `Label::create(&mut screen)` 都要**独占借用** `&mut Lvgl`（会让 LVGL 结构变化）。块里建对象、取 `Handle`，块结束即归还借用；出了块才能 `get_mut(&mut lvgl)` 改布局。少了这层括号，下一句就撞 `cannot borrow ... as mutable more than once`。
+- **`get` 和 `get_mut` 的分工**：`get(&lvgl)` 给共享视图 `&W`，只能调不改变结构的 API（改文字、绑事件、读属性）；`get_mut(&mut lvgl)` 给 `ObjMut<W>`，几何、布局、父子关系这类"改结构"的方法都挂在它上面。
+- **`on_with(事件, data, 闭包)` 三个参数**：事件码、随闭包一起交给回调的 `data`（必须实现 `UserData`，≤4 字节）、闭包本身。`Handle` 正好 4 字节，所以"零捕获闭包还想改 label"就靠把 label 的 handle 当 data 传进去。
+- **回调里为什么只能改文字**：回调只拿到共享 `&Lvgl`（`e.lv()`），`lh.get(e.lv())` 只能拿视图。建对象、改几何要独占访问，得 `e.lv().post(...)` 丢回主循环做。
+- **`COUNTER.fetch_add(1, ..) + 1`**：`fetch_add` 返回**加之前**的旧值，`+1` 才是"这是第几次点击"。
+
+**自己动手的顺序**（每一步都先 `cargo build` 通过了再往下）
+
+1. 只加 `use` 那几行和 `static COUNTER`，别的先不写 —— 应当干净编译、无警告。
+2. 花括号里只建 `label`：`set_text_u32(0)` → `handle()` → `info!` 打一行。此时还没布局，位置先不管。
+3. 花括号里再加 `button` → `handle()`。**这一步你上板会看到"控件没出来"**：两个对象都停在父对象的 (0,0)，后建的 button 把先建的 label 盖住了。
+4. 补布局（仍在 `let delay = Delay::new();` 之前，只做一次）：
+   ```rust
+   label_handle.get_mut(&mut lvgl).expect("label").center();
+   let mut button = button_handle.get_mut(&mut lvgl).expect("button");
+   button.set_size(100, 60);
+   button.align_to(None, Align::TOP_LEFT, 16, 16).expect("align");
+   ```
+   `center()` 等价于 `align_to(None, Align::CENTER, 0, 0)`；`align_to` 返回 `Result`，所以要 `expect`。
+5. 最后加 `on_with` 事件：点按钮 → 数字 +1、串口打 `click 1`。
+
+**编译报错对照**（都是这条路上真会撞上的）
+
+| 报错 | 原因 / 改法 |
+| --- | --- |
+| `unresolved import lvgl_rust::enums::Align` | `Align` 确实在 `lvgl_rust::enums` 下（0.3.2 已核对），别换路径 |
+| `no method named align` | 对象上只有 `align_to(base, align, x, y)`，没有 `align` |
+| `cannot borrow lvgl as mutable more than once` | 把建对象那段包进 `{ }`，出块再 `get_mut` |
+| `use on_static for larger state`（const panic） | 闭包捕获了局部变量，改成零捕获 + `static` |
+| `RegistryFull` | 槽位耗尽（默认 32）；别在 loop 里反复 `handle()` |
+
 **验收**：浅灰底 + 蓝色圆角按钮（默认主题自带）+ 屏幕中间 `0`；点一下数字 +1；拖动不误触；贴边不崩（裁剪已在驱动层）。
 
 **顺带验证触摸映射**：按钮在左上，点它就该响应。若要点对角/镜像角才响应，按落角改 `src/touch/mod.rs` 的 `map_to_screen`：
 
-| 现象             | 改法                        |
-| ------------------ | ----------------------------- |
-| 点右下角才响应   | `(319 - raw_y, 171 - raw_x)` |
-| 点右上角才响应   | `(319 - raw_y, raw_x)`       |
-| 点左下角才响应   | `(raw_y, 171 - raw_x)`       |
-| 四角都正常       | 保持 `(raw_y, raw_x)`        |
+
+| 现象           | 改法                         |
+| ---------------- | ------------------------------ |
+| 点右下角才响应 | `(319 - raw_y, 171 - raw_x)` |
+| 点右上角才响应 | `(319 - raw_y, raw_x)`       |
+| 点左下角才响应 | `(raw_y, 171 - raw_x)`       |
+| 四角都正常     | 保持 `(raw_y, raw_x)`        |
 
 也可临时把 `Align::TOP_LEFT` 换成四个角逐次烧录验证。
 
 **坑**：
 
+- 不布局 → 两个对象都叠在父对象 (0,0)，后建的盖住先建的，看起来像"控件没创建"（这次踩的就是它）。
 - 这段不要放进 `loop`：对象只建一次。
 - `on_with` 的闭包必须零大小（捕获任何值都会 const panic `use on_static for larger state`）；要带状态就走 `data` 参数（`UserData` ≤ 4 字节，元组不行）。
 - 回调里只有共享 `&Lvgl`：改文字可以，建对象/改几何不行；要建东西用 `e.lv().post(f, data)`（队列默认 4 槽，满返回 `Error::Busy`）。
@@ -624,11 +663,11 @@ button_handle
 | 列偏移用 0 还是 34           | **34**（实测）                                                    | 已定（M2）         |
 | 是否引入 `embedded-graphics` | **已定：M4 引入**（只当 `DrawTarget` 适配层）                     | 已定（2026-12-09） |
 | 触摸读法                     | **已定：照官方 `write` + `read` 两事务**（`write_read` 留作优化） | 已定（2026-12-10） |
-| 手写 UI 还是 LVGL            | **已定：LVGL 9.6（`lvgl-rust`）**                                  | 已定（2026-12-10） |
-| 屏上读数条（台阶 4）         | **已定：跳过**，交给 LVGL 的 `label`                               | 已定（2026-12-10） |
+| 手写 UI 还是 LVGL            | **已定：LVGL 9.6（`lvgl-rust`）**                                 | 已定（2026-12-10） |
+| 屏上读数条（台阶 4）         | **已定：跳过**，交给 LVGL 的 `label`                              | 已定（2026-12-10） |
 | 是否上 DMA                   | 未用                                                              | M9                 |
-| 旋转支持                     | **已定：`0x28`，横屏 320×172**                                    | 已定（2026-12-08） |
-| `alloc` / PSRAM              | **LVGL 默认都不需要**（draw buffer 13.7 KB 走 SRAM）               | M7 / M8 按需       |
+| 旋转支持                     | **已定：`0x28`，横屏 320×172**                                   | 已定（2026-12-08） |
+| `alloc` / PSRAM              | **LVGL 默认都不需要**（draw buffer 13.7 KB 走 SRAM）              | M7 / M8 按需       |
 
 ## 本阶段不做
 
