@@ -7,6 +7,8 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
@@ -22,6 +24,9 @@ use esp32_s3_touch_lcd::display::{self, Jd9853};
 use esp32_s3_touch_lcd::touch::touch_indev::TOUCH_CELL;
 use esp32_s3_touch_lcd::touch::{TouchReader, axs5106l_chip};
 use log::info;
+use lvgl_rust::enums::{Align, EventCode};
+use lvgl_rust::widgets::{Button, Label};
+use lvgl_rust::{Handle, WidgetExt as _};
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
@@ -29,6 +34,8 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 struct Guard;
 unsafe impl lvgl_rust::LvglAccess for Guard {}
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 #[allow(
     clippy::large_stack_frames,
@@ -99,11 +106,11 @@ fn main() -> ! {
     };
     info!("LVGL initialized.");
 
-    let screen = Screen::new(lcd); // lcd 被移动进去，之后不能再碰 lcd
+    let active_screen = Screen::new(lcd); // lcd 被移动进去，之后不能再碰 lcd
     let _display = lvgl_rust::Display::create(
         &mut lvgl,
         &SCREEN_CELL,
-        screen,
+        active_screen,
         display::WIDTH as u32,  // 宽
         display::HEIGHT as u32, // 高
         lvgl_rust::DrawBuffers::single(&DRAW_BUF),
@@ -121,8 +128,33 @@ fn main() -> ! {
     .expect("indev");
     info!("LVGL Indev created.");
 
-    let delay = Delay::new();
+    let (label_handle, button_handle) = {
+        let mut screen = lvgl.screen_active_mut().expect("screen");
+        let label = Label::create(&mut screen).expect("label");
+        label.set_text_u32(0);
+        let label_handle = label.handle().expect("label handle");
+        let button = Button::create(&mut screen).expect("button");
+        let button_handle = button.handle().expect("button handle");
+        (label_handle, button_handle)
+    };
 
+    label_handle.get_mut(&mut lvgl).expect("label").center();
+    let mut button = button_handle.get_mut(&mut lvgl).expect("button");
+    button.set_size(100, 60);
+    button.align(Align::TOP_LEFT, 16, 16);
+
+    button
+        .view()
+        .on_with(EventCode::CLICKED, label_handle, |e, lh: Handle<Label>| {
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed) + 1;
+            if let Ok(label) = lh.get(e.lv()) {
+                label.set_text_u32(n);
+            }
+            info!("click {}", n);
+        })
+        .expect("on click");
+
+    let delay = Delay::new();
     info!("LVGL loop start.");
     loop {
         lvgl_rust::tick_inc(1);
