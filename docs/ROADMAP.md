@@ -3,7 +3,7 @@
 > 给未来的自己 + 下一个接手的 AI。这份文档只回答三件事：**现在到哪了、下一步做什么、怎么算做完**。
 > 上游文档：[PROJECT-NOTES.md](PROJECT-NOTES.md)（状态/命令/踩坑）、[HARDWARE-NOTES.md](HARDWARE-NOTES.md)（JD9853 与 AXS5106L 参数）、[LEARNING-LOG.md](LEARNING-LOG.md)（学习记录）。
 
-最后更新：2026-12-14
+最后更新：2026-12-15
 
 ---
 
@@ -19,7 +19,7 @@
 | M4     | 文字渲染：embedded-graphics 适配层 | 已完成，5 项自测上板（2026-12-09）         |
 | M5     | 触摸：I2C + AXS5106L 读点          | 已完成台阶 1–3（2026-12-10），台阶 4 跳过           |
 | M6     | 交互整合：旋转、按钮、坐标映射     | 旋转已完成；按钮收进 M7（LVGL 控件提供）             |
-| M7     | 图形库 / LVGL 选型与接入           | 台阶 0–1 已完成（2026-12-14），台阶 2 触摸 indev 进行中 |
+| M7     | 图形库 / LVGL 选型与接入           | 台阶 0–1 已完成（2026-12-14），台阶 2 已提交待上板验收，台阶 3 教学已定（待实现） |
 | M8     | SD 卡与图片显示                    | 未开始                                     |
 | M9     | 性能与收尾：DMA、双缓冲、发布      | 未开始                                     |
 
@@ -511,17 +511,85 @@ fn clip_rect(x: u16, y: u16, w: u16, h: u16) -> Option<(u16, u16, u16, u16)> {
 - 回调里只做一次 I2C 读（约 1.5 ms），不要 `delay`、不要每帧 `info!`；只在按下/抬起变化时打日志。
 - **验收**：按下/抬起日志与手指一致；四角原始坐标接近 (0,0)/(319,0)/(0,171)/(319,171)，镜像不对就改 `map_to_screen`。台阶 3 用 LVGL 的 `button` 真正验证点击。
 
-### 台阶 3：第一个控件
+### 台阶 3：第一个控件（教学已定，待用户实现）
 
-- `button` + `label`，点击事件改计数或颜色。
-- **验收**：点一下数字 +1；拖动不误触；贴边不崩（裁剪已在驱动层）。
+**目标**：屏幕左上角一个 100×60 的 `button`，屏幕中间一个计数 `label`；点一下按钮，label 的整数 +1。
+
+**插入点**：`src/bin/main.rs` 中 `info!("LVGL Indev created.")` 之后、`let delay = Delay::new();` 之前（提交 `dac2999` 时为第 123 行）。
+
+**参考实现（用户自己写，AI 不落盘业务代码）**：
+
+1. 导入 + 计数器：
+
+```rust
+use core::sync::atomic::{AtomicU32, Ordering};
+use lvgl_rust::enums::{Align, EventCode};
+use lvgl_rust::widgets::{Button, Label};
+use lvgl_rust::{Handle, WidgetExt};
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+```
+
+2. 在一段独占借用里建对象并取 `Handle`：
+
+```rust
+let (label_handle, button_handle) = {
+    let mut screen = lvgl.edit(|lv| lv.screen_active()).expect("screen");
+    let label = Label::create(&mut screen).expect("label");
+    label.set_text_u32(0);
+    let lh = label.handle().expect("label handle");
+    let button = Button::create(&mut screen).expect("button");
+    let bh = button.handle().expect("button handle");
+    (lh, bh)
+};
+```
+
+3. 布局（每个对象单独借 `&mut lvgl`）：`label_handle.get_mut(&mut lvgl)` → `center()`；`button_handle.get_mut(&mut lvgl)` → `set_size(100, 60)` → `align(Align::TOP_LEFT, 16, 16)`。
+
+4. 事件（零捕获闭包 + `data = Handle<Label>`）：
+
+```rust
+button_handle
+    .get(&lvgl)
+    .expect("button")
+    .on_with(EventCode::CLICKED, label_handle, |e, lh: Handle<Label>| {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Ok(label) = lh.get(e.lv()) {
+            label.set_text_u32(n);
+        }
+        info!("click {}", n);
+    })
+    .expect("on click");
+```
+
+**验收**：浅灰底 + 蓝色圆角按钮（默认主题自带）+ 屏幕中间 `0`；点一下数字 +1；拖动不误触；贴边不崩（裁剪已在驱动层）。
+
+**顺带验证触摸映射**：按钮在左上，点它就该响应。若要点对角/镜像角才响应，按落角改 `src/touch/mod.rs` 的 `map_to_screen`：
+
+| 现象             | 改法                        |
+| ------------------ | ----------------------------- |
+| 点右下角才响应   | `(319 - raw_y, 171 - raw_x)` |
+| 点右上角才响应   | `(319 - raw_y, raw_x)`       |
+| 点左下角才响应   | `(raw_y, 171 - raw_x)`       |
+| 四角都正常       | 保持 `(raw_y, raw_x)`        |
+
+也可临时把 `Align::TOP_LEFT` 换成四个角逐次烧录验证。
+
+**坑**：
+
+- 这段不要放进 `loop`：对象只建一次。
+- `on_with` 的闭包必须零大小（捕获任何值都会 const panic `use on_static for larger state`）；要带状态就走 `data` 参数（`UserData` ≤ 4 字节，元组不行）。
+- 回调里只有共享 `&Lvgl`：改文字可以，建对象/改几何不行；要建东西用 `e.lv().post(f, data)`（队列默认 4 槽，满返回 `Error::Busy`）。
+- `Handle` 不拥有对象、占注册槽（`LVGL_RUST_HANDLE_SLOTS` 默认 32）。
+- 默认字体 Montserrat 14 没有中文字形；主题按下会压暗约 35% 并放大（`LV_THEME_DEFAULT_GROW 1`、`TRANSITION_TIME 80`），属正常现象。
+- 默认主题在 `Display::create` 内自动装上（`lv_display.c:132-139`），不用自己初始化主题。
 
 ### 台阶 4（可选）：样式与字体
 
 - 主题、圆角、渐变；中文字体 `lv_font_*`（flash 大头，按需裁剪）。
 - **验收**：界面观感可接受，刷新 ≥ 20 fps。
 
-**移植资料（读这五篇就够）**：`documentation/how-to-guides/` 下的 `write-a-display-driver.md`、`write-an-input-driver.md`、`configure-lvgl.md`、`build-for-embedded-targets.md`、`reduce-the-footprint.md`。
+**移植资料**：这五篇 how-to-guides 在 `lvgl_rust`（Rust 绑定 crate）仓库的 [documentation/how-to-guides](https://github.com/AlixANNERAUD/lvgl_rust/tree/main/documentation/how-to-guides)：`write-a-display-driver.md`、`write-an-input-driver.md`、`configure-lvgl.md`、`build-for-embedded-targets.md`、`reduce-the-footprint.md`。注意：这是 Rust 绑定的使用文档，**不是** LVGL 官方手册（官方手册在 `lvgl/lvgl` 仓库的 `docs/src/`）；crates.io 发布包不含 `documentation/`，本机 registry 里也没有这几篇。
 
 ---
 
